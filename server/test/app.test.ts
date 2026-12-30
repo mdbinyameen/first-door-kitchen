@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer as createHttp } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
+import sharp from 'sharp'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { allergenNames } from '../src/actions.ts'
 import { writeDraft, type Draft } from '../src/ai.ts'
@@ -42,11 +43,11 @@ const pay = (order: any) => fetch(order.paymentUrl, { method: 'POST' })
 const kitchen = { name: 'Test Kitchen', about: 'Home food', cuisine: 'Thai', address: '7 Secret Road', postcode: 'E17 7JN', openDays: [5, 6], openFrom: '11:00', openTo: '20:00', noticeHours: 24, offersDelivery: true, deliveryRadiusKm: 4, deliveryFeePence: 200, minimumOrderPence: 0 }
 const answers = (changes = {}) => ({ ...Object.fromEntries(allergenNames.map(a => [a, 'does_not_contain'])), ...changes })
 const dish = { name: 'Green curry', description: 'Spicy', pricePence: 800, ingredients: 'Coconut, fish sauce', allergens: answers({ fish: 'contains' }), portionsPerDay: 5 }
-// A made-up JPEG with a location in its metadata and a hidden preview after its end.
+// A JPEG with a location in its metadata and a hidden preview after its end.
 const segment = (marker: number, body: Buffer) => Buffer.concat([Buffer.from([0xff, marker, 0, body.length + 2]), body])
 const jpeg = Buffer.concat([
-  Buffer.from([0xff, 0xd8]), segment(0xe1, Buffer.from('Exif\0\0SECRET-PLACE')), segment(0xc0, Buffer.from([8, 0, 10, 0, 10, 1, 1, 0x11, 0])),
-  segment(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([1, 2, 0xff, 0, 3, 0xff, 0xd9]), Buffer.from('SECRET-PLACE'),
+  Buffer.from([0xff, 0xd8]), segment(0xe1, Buffer.from('Exif\0\0SECRET-PLACE')),
+  (await sharp({ create: { width: 1200, height: 900, channels: 3, background: 'orange' } }).jpeg().toBuffer()).subarray(2), Buffer.from('SECRET-PLACE'),
 ])
 const photo = jpeg.toString('base64')
 const draft: Draft = { isFood: true, name: 'Pad thai', description: 'Rice noodles.', ingredients: 'Rice noodles', category: 'meals', diets: [], pricePence: 7, portionsPerDay: null, allergensToCheck: [{ allergen: 'peanuts', reason: 'Often on top' }], questions: ['Which oil?'] }
@@ -218,10 +219,13 @@ test('photos are cleaned, replaced and removed with the account', async () => {
   assert.equal(served.headers.get('content-type'), 'image/jpeg')
   const bytes = Buffer.from(await served.arrayBuffer())
   assert.ok(!bytes.includes('SECRET') && bytes.subarray(-2).equals(Buffer.from([0xff, 0xd9])))
+  const small = await sharp(Buffer.from(await (await fetch(saved.smallPhotoUrl)).arrayBuffer())).metadata()
+  assert.deepEqual([small.width, small.height], [640, 480])
+  assert.equal((await fetch(`${base}/photos/..%2Fbackups`)).status, 404)
   const kept = await ok('save_dish', { ...dish, dishId: saved.id, name: 'Red curry' }, owner)
   assert.equal(kept.photoUrl, saved.photoUrl)
   const replaced = await ok('save_dish', { ...dish, dishId: saved.id, photo }, owner)
-  assert.equal((await fetch(saved.photoUrl)).status, 404)
+  for (const url of [saved.photoUrl, saved.smallPhotoUrl]) assert.equal((await fetch(url)).status, 404)
   for (const bad of ['aGVsbG8=', jpeg.subarray(0, 30).toString('base64')]) await fails('save_dish', { ...dish, photo: bad }, owner, /could not be read/)
   const kitchenPhoto = (await ok('get_my_kitchen', {}, owner)).photoUrl
   assert.ok(mine.id && (await fetch(kitchenPhoto)).ok)

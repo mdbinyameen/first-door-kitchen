@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util'
 import { ActionError, type Scope, type User } from './actions.ts'
 import type { Db } from './db.ts'
+import { removePhoto } from './photo.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: string, length: number) => Promise<Buffer>
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url')
@@ -82,8 +83,9 @@ export async function deleteAccount(db: Db, input: Record<string, unknown>) {
     await db.run('DELETE FROM follows WHERE userId = ? OR kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id, id)
     await db.run('DELETE FROM notifications WHERE userId = ?', id)
     await db.run('DELETE FROM drafts WHERE userId = ?', id)
-    await db.run(`DELETE FROM photos WHERE id IN (SELECT photoId FROM kitchens WHERE ownerId = ?
-      UNION SELECT dishes.photoId FROM dishes JOIN kitchens ON kitchens.id = dishes.kitchenId WHERE ownerId = ?)`, id, id)
+    // Inside the transaction, so if a photo cannot be removed the account stays and the person can try again.
+    for (const { photoId } of await db.all(`SELECT photoId FROM kitchens WHERE ownerId = ? AND photoId IS NOT NULL
+      UNION SELECT d.photoId FROM dishes d JOIN kitchens k ON k.id = d.kitchenId WHERE k.ownerId = ? AND d.photoId IS NOT NULL`, id, id)) await removePhoto(photoId)
     await db.run('UPDATE dishes SET photoId = NULL WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id)
     await db.run('UPDATE orders SET deliveryAddress = NULL, note = NULL, allergyNote = NULL WHERE buyerId = ?', id)
     await db.run(`UPDATE kitchens SET status = 'suspended', photoId = NULL, name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,

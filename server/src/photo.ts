@@ -1,11 +1,48 @@
+import { randomUUID } from 'node:crypto'
+import { AwsClient } from 'aws4fetch'
+import sharp from 'sharp'
 import { ActionError } from './actions.ts'
+
+// Any S3-style store. The defaults are the local one in compose.yaml.
+const bucket = (process.env.PHOTO_BUCKET_URL ?? 'http://localhost:7070/photos').replace(/\/$/, '')
+const s3 = new AwsClient({
+  accessKeyId: process.env.PHOTO_KEY_ID ?? 'fdk', secretAccessKey: process.env.PHOTO_SECRET ?? 'fdk-local',
+  region: process.env.PHOTO_REGION ?? 'us-east-1', service: 's3', retries: 2,
+})
+async function store(method: 'PUT' | 'GET' | 'DELETE', name: string, body?: Buffer) {
+  const response = await s3.fetch(`${bucket}/${name}`, {
+    method, body: body && new Uint8Array(body), signal: AbortSignal.timeout(15_000),
+    // A deleted photo can stay in a CDN for up to a day.
+    ...(body && { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } }),
+  })
+  if (!response.ok && response.status !== 404) throw new Error(`Photo store: ${method} failed with ${response.status}`)
+  return response
+}
+
+/** Checks a photo, then stores it with a small version for lists. */
+export async function savePhoto(base64: string) {
+  const full = cleanJpeg(Buffer.from(base64, 'base64'))
+  const small = await sharp(full).resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer()
+    .catch(() => { throw unreadable() })
+  const id = randomUUID()
+  await Promise.all([store('PUT', id, full), store('PUT', `${id}-small`, small)])
+  return id
+}
+export const removePhoto = async (id: string) => { await Promise.all([store('DELETE', id), store('DELETE', `${id}-small`)]) }
+export async function readPhoto(name: string) {
+  if (!/^[0-9a-f-]{36}(-small)?$/.test(name)) return undefined
+  const response = await store('GET', name)
+  return response.ok ? Buffer.from(await response.arrayBuffer()) : undefined
+}
+
+const unreadable = () => new ActionError('That photo could not be read. Send a JPEG up to 4096 pixels wide or tall.')
 
 /**
  * Keeps only the picture. Phones hide the place a photo was taken in its metadata, and these are taken in sellers' homes.
  * Everything after the end of the picture goes too, because phones store extra previews there.
  */
 export function cleanJpeg(data: Buffer): Buffer {
-  const problem = new ActionError('That photo could not be read. Send a JPEG up to 4096 pixels wide or tall.')
+  const problem = unreadable()
   if (data.length < 4 || data.readUInt16BE(0) !== 0xffd8) throw problem
   const parts = [data.subarray(0, 2)]
   let at = 2

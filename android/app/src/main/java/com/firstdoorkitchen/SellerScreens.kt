@@ -93,7 +93,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
             val dish = k.dishes[it]
             Column(Modifier.padding(vertical = 6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoodPicture(dish.photoUrl, Modifier.size(44.dp), dish.category)
+                    FoodPicture(dish.smallPhotoUrl, Modifier.size(44.dp), dish.category)
                     Line(dish.name, if (dish.active) pounds(dish.pricePence) else "Hidden")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

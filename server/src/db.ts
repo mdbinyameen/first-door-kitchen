@@ -84,7 +84,6 @@ const schema = `
     id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
     reason TEXT NOT NULL, createdAt BIGINT NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, data BYTEA NOT NULL);
   CREATE TABLE IF NOT EXISTS drafts (userId TEXT NOT NULL REFERENCES users(id), createdAt BIGINT NOT NULL);
   CREATE INDEX IF NOT EXISTS draftsByUser ON drafts(userId, createdAt);
 `

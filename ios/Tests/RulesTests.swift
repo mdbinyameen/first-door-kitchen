@@ -37,7 +37,7 @@ struct RulesTests {
 
     @Test func firstSlotRespectsNoticeAndOpeningDays() throws {
         let kitchen = Kitchen(id: "k", name: "", about: "", cuisine: "", area: "", approximateLocation: Point(lat: 0, lng: 0), distanceKm: nil, openDays: [6], openFrom: "11:00", openTo: "20:00", noticeHours: 24,
-                              offersDelivery: false, deliveryRadiusKm: 0, deliveryFeePence: 0, minimumOrderPence: 0, documentsProvided: true, rating: nil, reviewCount: 0, following: false, dishes: [], reviews: nil, photoUrl: nil)
+                              offersDelivery: false, deliveryRadiusKm: 0, deliveryFeePence: 0, minimumOrderPence: 0, documentsProvided: true, rating: nil, reviewCount: 0, following: false, dishes: [], reviews: nil, photoUrl: nil, smallPhotoUrl: nil)
         let monday = try Date("2027-01-04T10:00:00Z", strategy: .iso8601)
         #expect(kitchen.firstSlot(after: monday) == (try Date("2027-01-09T11:00:00Z", strategy: .iso8601)))
         let fridayNight = try Date("2027-01-08T21:00:00Z", strategy: .iso8601)

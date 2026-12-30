@@ -117,9 +117,9 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             val k = found[index]
             Column(Modifier.fillMaxWidth().clickable { onKitchen(k.id) }.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
                 val photos = k.dishes.filter { it.photoUrl != null }.take(3)
-                if (photos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { photos.forEach { FoodPicture(it.photoUrl, Modifier.weight(1f).height(110.dp)) } }
+                if (photos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { photos.forEach { FoodPicture(it.smallPhotoUrl, Modifier.weight(1f).height(110.dp)) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    FoodPicture(k.photoUrl, Modifier.size(60.dp), k.dishes.firstOrNull()?.category)
+                    FoodPicture(k.smallPhotoUrl, Modifier.size(60.dp), k.dishes.firstOrNull()?.category)
                     Column {
                         Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Text(k.dishes.take(3).joinToString { it.name }, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -150,7 +150,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     }) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                FoodPicture(k.photoUrl, Modifier.size(96.dp), k.dishes.firstOrNull()?.category)
+                FoodPicture(k.smallPhotoUrl, Modifier.size(96.dp), k.dishes.firstOrNull()?.category)
                 Column { Title(k.name); Text(k.cuisine) }
             }
             Text(k.about, Modifier.padding(vertical = 12.dp))

@@ -41,7 +41,7 @@ nonisolated struct Listing: Codable, Sendable {
 nonisolated struct Dish: Codable, Identifiable, Hashable, Sendable {
     var id: String, name: String, description: String, pricePence: Int, ingredients: String
     var allergens: [String: String], allergenDetail: String, portionsPerDay: Int, active: Bool
-    var photoUrl: URL?, category: String, diets: [String]
+    var photoUrl: URL?, smallPhotoUrl: URL?, category: String, diets: [String]
     var dietText: String { diets.filter { !($0 == "vegetarian" && diets.contains("vegan")) }.joined(separator: ", ").capitalizedFirst }
 }
 
@@ -53,7 +53,7 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
     var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
     var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool
-    var dishes: [Dish], reviews: [Review]?, photoUrl: URL?
+    var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
     // Only sent to the kitchen's owner.
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?
 }
