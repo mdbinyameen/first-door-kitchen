@@ -125,6 +125,11 @@ const schema = `
     dishId TEXT NOT NULL REFERENCES dishes(id), stockId TEXT NOT NULL REFERENCES stock(id), amount DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (dishId, stockId)
   );
+  CREATE TABLE IF NOT EXISTS costs (
+    id TEXT PRIMARY KEY, kitchenId TEXT NOT NULL REFERENCES kitchens(id), day TEXT NOT NULL, kind TEXT NOT NULL,
+    note TEXT NOT NULL, pence INTEGER NOT NULL, createdAt BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS costsByDay ON costs(kitchenId, day);
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {

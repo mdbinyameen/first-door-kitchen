@@ -4,11 +4,11 @@ import { action, ActionError, atomically, countHelp, hold, insert, myKitchen, up
 import type { Row } from './db.ts'
 import { isLow, stockRows, units } from './stock.ts'
 
-const id = z.string().min(1).max(64)
-const name = z.string().trim().min(1).max(60)
+export const id = z.string().min(1).max(64)
+export const name = z.string().trim().min(1).max(60)
 const amount = z.number().min(0).max(10_000_000)
-const some = amount.gt(0)
-const unit = z.enum(units).describe('g for weight, ml for liquids, each for things you count. Convert kg and litres first.')
+export const some = amount.gt(0)
+export const unit = z.enum(units).describe('g for weight, ml for liquids, each for things you count. Convert kg and litres first.')
 const tidy = (value: number) => Math.round(value * 100) / 100
 
 const itemView = (s: Row) => ({
@@ -16,10 +16,10 @@ const itemView = (s: Row) => ({
   lowAt: s.lowAt as number, low: isLow(s), pricePence: s.pricePence as number | null, priceAmount: s.priceAmount as number | null,
 })
 /** Null when any price is missing, so a part total is never shown as the whole cost. */
-const costOf = (items: { item: Row; amount: number }[]) => items.some(i => i.item.pricePence === null) ? null
+export const costOf = (items: { item: Row; amount: number }[]) => items.some(i => i.item.pricePence === null) ? null
   : Math.round(items.reduce((sum, i) => sum + i.item.pricePence / i.item.priceAmount * i.amount, 0))
 
-async function pantry(c: Context, kitchenId: string) {
+export async function pantry(c: Context, kitchenId: string) {
   const stock = await stockRows(c.db, kitchenId)
   const dishes = await c.db.all('SELECT id, name, pricePence, recipePortions FROM dishes WHERE kitchenId = ? ORDER BY seq', kitchenId)
   const parts = await c.db.all('SELECT r.* FROM recipeItems r JOIN dishes d ON d.id = r.dishId WHERE d.kitchenId = ?', kitchenId)
@@ -72,6 +72,16 @@ action('remove_stock_item', 'kitchen', false, 'Remove an ingredient that no reci
   return pantryView(c, k.id)
 }))
 
+/** Finds an ingredient by name, or adds it with none left. The caller holds the kitchen. */
+export async function stockId(c: Context, kitchenId: string, item: { name: string; unit: string }): Promise<string> {
+  const known = await c.db.get('SELECT id, name, unit FROM stock WHERE kitchenId = ? AND lower(name) = lower(?)', kitchenId, item.name)
+  if (known && known.unit !== item.unit) throw new ActionError(`Your stock measures ${known.name} in ${known.unit}. Use the same unit here.`)
+  if (known) return known.id
+  const id = randomUUID()
+  await insert(c.db, 'stock', { id, kitchenId, name: item.name, unit: item.unit, amount: 0 })
+  return id
+}
+
 const recipe = {
   portions: z.int().min(1).max(1000).describe('How many portions these amounts make'),
   items: z.array(z.strictObject({ name, unit, amount: some })).max(60),
@@ -89,16 +99,9 @@ action('save_recipe', 'kitchen', false, 'Replace the recipe for a dish. Ingredie
     const names = input.items.map(i => i.name.toLowerCase())
     const twice = input.items.find((_, i) => names.indexOf(names[i]) !== i)
     if (twice) throw new ActionError(`${twice.name} is in the recipe twice.`)
-    const stock = await stockRows(c.db, k.id)
     await c.db.run('DELETE FROM recipeItems WHERE dishId = ?', dish.id)
     await update(c.db, 'dishes', dish.id, { recipePortions: input.portions })
-    for (const item of input.items) {
-      const known = stock.find(s => s.name.toLowerCase() === item.name.toLowerCase())
-      if (known && known.unit !== item.unit) throw new ActionError(`Your stock measures ${known.name} in ${known.unit}. Use the same unit here.`)
-      const stockId = known?.id ?? randomUUID()
-      if (!known) await insert(c.db, 'stock', { id: stockId, kitchenId: k.id, name: item.name, unit: item.unit, amount: 0 })
-      await insert(c.db, 'recipeItems', { dishId: dish.id, stockId, amount: item.amount })
-    }
+    for (const item of input.items) await insert(c.db, 'recipeItems', { dishId: dish.id, stockId: await stockId(c, k.id, item), amount: item.amount })
     return pantryView(c, k.id)
   }))
 

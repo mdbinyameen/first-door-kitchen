@@ -3,7 +3,8 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { allergenNames } from '../src/actions.ts'
-import type { RecipeDraft } from '../src/ai.ts'
+import sharp from 'sharp'
+import type { Bill, RecipeDraft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
 import { openDb } from '../src/db.ts'
 
@@ -13,9 +14,12 @@ await admin.run(`CREATE DATABASE ${name}`)
 const url = new URL(process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'); url.pathname = `/${name}`
 const db = await openDb(url.href)
 let suggested: RecipeDraft = { items: [] }, asked: any
+let bill: Bill
+const photo = (await sharp({ create: { width: 200, height: 400, channels: 3, background: 'white' } }).jpeg().toBuffer()).toString('base64')
 const server = createApp({
   db, baseUrl: 'http://test', now: () => new Date('2027-01-04T10:00:00Z'), findPostcode: async () => ({ lat: 51.58, lng: -0.02 }),
   writeRecipe: async from => { asked = from; return suggested },
+  readBill: async () => bill,
 })
 let seller = '', buyer = '', other = '', kitchenId = '', biryani = '', dal = ''
 
@@ -117,4 +121,40 @@ test('a suggested recipe is not saved, and drops amounts that could not be saved
   assert.deepEqual(made, { portions: 9, items: [suggested.items[0]] })
   assert.ok(asked.stock.includes('Rice (g)'))
   assert.equal((await ok('get_pantry', {})).recipes[0].portions, 10)
+})
+
+test('a bill is read, checked, then added to stock and costs', async () => {
+  const line = (name: string, unit: 'g' | 'each', amount: number | null, pricePence: number, forCooking = true) => ({ name, unit, amount, pricePence, forCooking })
+  bill = { isBill: true, shop: 'Corner Shop', day: '2027-01-03', items: [line('Rice', 'g', 10000, 1500), line('Eggs', 'each', null, 250), line('Bin bags', 'each', 1, 100, false), line('Smudge', 'g', 1, 0)], totalPence: 1850 }
+  const read = await ok('read_bill', { photo })
+  assert.deepEqual([read.items.length, read.addsUp, read.items[1].amount], [3, true, null])
+  bill = { ...bill, day: '03/01/27', totalPence: 2000 }
+  const wrong = await ok('read_bill', { photo })
+  assert.deepEqual([wrong.day, wrong.addsUp], [null, false])
+  bill = { ...bill, isBill: false }
+  await fails('read_bill', { photo }, /look like a bill/)
+
+  const before = (await item('Rice')).amount
+  const items = [{ name: 'rice', unit: 'g', amount: 10000, pricePence: 1500 }, { name: 'Eggs', unit: 'each', amount: 12, pricePence: 250 }]
+  await fails('save_bill', { day: '2027-01-05', items }, /Check the date/)
+  await fails('save_bill', { day: '2027-01-03', items: [items[1], { name: 'Oil', unit: 'g', amount: 1, pricePence: 1 }] }, /measures Oil in ml/)
+  assert.equal(await item('Eggs'), undefined, 'a refused bill saves nothing')
+  assert.equal((await ok('save_bill', { day: '2027-01-03', shop: 'Corner Shop', items })).pence, 1750)
+  assert.deepEqual([(await item('Rice')).amount, (await item('Rice')).pricePence, (await item('Eggs')).amount], [before + 10000, 1500, 12])
+})
+
+test('the month shows sales, commission, costs and profit, for the owner only', async () => {
+  const gas = (await ok('add_cost', { day: '2027-01-02', kind: 'gas', pence: 500 })).id
+  await ok('add_cost', { day: '2026-12-31', kind: 'travel', pence: 999 })
+  await db.run("UPDATE orders SET commissionPence = 1800 WHERE status = 'completed'")
+  const money = await ok('get_money', {})
+  assert.deepEqual([money.month, money.orderCount, money.salesPence, money.commissionPence, money.costsPence, money.profitPence], ['2027-01', 1, 18000, 1800, 2250, 13950])
+  assert.deepEqual(money.byKind, [{ kind: 'groceries', pence: 1750 }, { kind: 'gas', pence: 500 }])
+  // 100 g of rice at £15 for 10 kg and 10 ml of oil at £2 a litre is 17p a portion.
+  assert.deepEqual(money.dishes, [{ name: 'Biryani', portions: 20, salesPence: 18000, ingredientsPence: 340 }])
+  assert.equal((await ok('get_money', { month: '2026-12' })).costsPence, 999)
+  await fails('remove_cost', { costId: gas }, /not found/, other)
+  await ok('remove_cost', { costId: gas })
+  assert.equal((await ok('get_money', {})).costsPence, 1750)
+  assert.equal((await ok('get_money', {}, other)).salesPence, 0)
 })

@@ -8,14 +8,15 @@ import * as z from 'zod/v4'
 import { ActionError, actions, orderForPayment, payOrder, runAction, type Context, type Scope, type User } from './actions.ts'
 import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue, signIn, signUp, userFor } from './auth.ts'
 import { paymentEvent, startPayment } from './billing.ts'
+import './money.ts'
 import './pantry.ts'
 import type { Payments } from './stripe.ts'
-import { writeDraft as askClaude, writeRecipe as askForRecipe } from './ai.ts'
+import { writeDraft as askClaude, writeRecipe as askForRecipe, readBill as askAboutBill } from './ai.ts'
 import type { Db } from './db.ts'
 import { readPhoto } from './photo.ts'
 
 const compress = promisify(gzip)
-type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; payments?: Payments }
+type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; payments?: Payments }
 
 async function lookUpPostcode(postcode: string) {
   const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(postcode.trim())}`, { signal: AbortSignal.timeout(8000) })
@@ -60,8 +61,8 @@ async function readBody(req: IncomingMessage, limit = 200_000) {
   throw new ActionError('Send a JSON object.')
 }
 
-export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, payments }: Options) {
-  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, payments, user })
+export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, payments }: Options) {
+  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, payments, user })
   const resourceUrl = `${baseUrl}/.well-known/oauth-protected-resource`
 
   const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
