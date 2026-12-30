@@ -35,6 +35,24 @@ struct RulesTests {
         await #expect(throws: ApiError.self) { try await PhotoPolish.versions(of: Data("not a photo".utf8)) }
     }
 
+    @Test func basketAddsUpAndFollowsTheMenu() {
+        func dish(_ id: String, _ price: Int) -> Dish { Dish(id: id, name: id, description: "", pricePence: price, ingredients: "", allergens: [:], allergenDetail: "", portionsPerDay: 10, active: true, photoUrl: nil, smallPhotoUrl: nil, category: "meals", diets: []) }
+        func kitchen(_ id: String, _ dishes: [Dish]) -> Kitchen {
+            Kitchen(id: id, name: "", about: "", cuisine: "", area: "", approximateLocation: Point(lat: 0, lng: 0), distanceKm: nil, openDays: [6], openFrom: "11:00", openTo: "20:00", noticeHours: 24,
+                    offersDelivery: false, deliveryRadiusKm: 0, deliveryFeePence: 0, minimumOrderPence: 0, accepts: ["online"], payInPersonUpToPence: 0, documentsProvided: true, rating: nil, reviewCount: 0, following: false, dishes: dishes, reviews: nil, photoUrl: nil, smallPhotoUrl: nil)
+        }
+        let basket = Basket(saved: nil), first = kitchen("k", [dish("a", 500), dish("b", 300)])
+        basket.set("a", 2, from: first); basket.set("b", 1, from: first)
+        #expect(basket.size == 3 && basket.subtotalPence == 1300 && !basket.belongs(to: "other"))
+        basket.update(kitchen("k", [dish("a", 600)]))
+        #expect(basket.subtotalPence == 1200)
+        #expect(Basket().size == 2)
+        basket.set("c", 1, from: kitchen("other", [dish("c", 100)]))
+        #expect(basket.counts == ["c": 1])
+        basket.clear()
+        #expect(Basket().isEmpty)
+    }
+
     @Test func firstSlotRespectsNoticeAndOpeningDays() throws {
         let kitchen = Kitchen(id: "k", name: "", about: "", cuisine: "", area: "", approximateLocation: Point(lat: 0, lng: 0), distanceKm: nil, openDays: [6], openFrom: "11:00", openTo: "20:00", noticeHours: 24,
                               offersDelivery: false, deliveryRadiusKm: 0, deliveryFeePence: 0, minimumOrderPence: 0, accepts: ["online"], payInPersonUpToPence: 0, documentsProvided: true, rating: nil, reviewCount: 0, following: false, dishes: [], reviews: nil, photoUrl: nil, smallPhotoUrl: nil)

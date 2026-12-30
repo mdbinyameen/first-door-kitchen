@@ -2,10 +2,21 @@ package com.firstdoorkitchen
 
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RulesTest {
+    @Test fun basketAddsUpAndFollowsTheMenu() {
+        fun dish(id: String, price: Int) = Dish(id, id, "", price, "", emptyMap(), "", 10, true)
+        val kitchen = Kitchen("k", "", "", "", "", openDays = listOf(6), openFrom = "11:00", openTo = "20:00", noticeHours = 24, offersDelivery = false, deliveryRadiusKm = 0.0, deliveryFeePence = 0, minimumOrderPence = 0, reviewCount = 0, following = false, dishes = listOf(dish("a", 500), dish("b", 300)))
+        val basket = Basket(kitchen, emptyMap()).with("a", 2)!!.with("b", 1)!!
+        assertEquals(3, basket.size); assertEquals(1300, basket.subtotalPence)
+        assertEquals(1200, basket.updated(kitchen.copy(dishes = listOf(dish("a", 600))))!!.subtotalPence)
+        assertNull(basket.updated(kitchen.copy(dishes = emptyList())))
+        assertNull(basket.with("a", 0)!!.with("b", 0))
+    }
+
     @Test fun unansweredAllergensNeverReadAsFree() {
         assertTrue(allergenSummary(emptyMap(), "").startsWith("Not known: celery"))
         val none = allergenNames.associateWith { "does_not_contain" }

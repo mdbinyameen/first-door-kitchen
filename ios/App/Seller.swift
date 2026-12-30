@@ -37,7 +37,7 @@ struct SellerView: View {
                     Section("Menu") {
                         ForEach(kitchen.dishes) { dish in
                             Button { sheet = .dish(dish) } label: {
-                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 44, height: 44); Text(dish.name); Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
+                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 44, height: 44); VStack(alignment: .leading) { Text(dish.name); if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.doorBlue) } }; Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
                             }.tint(.primary)
                             .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
                         }

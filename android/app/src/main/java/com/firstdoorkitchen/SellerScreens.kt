@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -24,15 +26,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
+import kotlinx.coroutines.launch
 
 private fun pence(text: String): Int = try { BigDecimal(text.trim().removePrefix("£")).movePointRight(2).intValueExact() }
     catch (e: ArithmeticException) { throw ApiException("Enter prices like 8.50.") } catch (e: NumberFormatException) { throw ApiException("Enter prices like 8.50.") }
@@ -44,6 +49,9 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
     var loaded by remember { mutableStateOf(false) }
     var form by rememberSaveable { mutableStateOf("") } // "settings", "documents", "dish:" or "dish:<id>"
     var message by rememberSaveable { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Problem(problem) { problem = null }
     val load = suspend {
         try {
             kitchen = Session.call("get_my_kitchen")
@@ -94,11 +102,14 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
             Column(Modifier.padding(vertical = 6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     FoodPicture(dish.smallPhotoUrl, Modifier.size(44.dp), dish.category)
-                    Line(dish.name, if (dish.active) pounds(dish.pricePence) else "Hidden")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ form = "dish:${dish.id}" }) { Text("Edit") }
-                    Act(if (dish.active) "Hide" else "Show", Modifier.weight(1f, false), quiet = true) { Session.run("set_dish_active", "dishId" to dish.id, "active" to !dish.active); load() }
+                    Column(Modifier.weight(1f)) {
+                        Text(dish.name, fontWeight = FontWeight.Medium); Quiet(if (dish.active) pounds(dish.pricePence) else "Hidden")
+                        if (dish.photoUrl == null) Text("Needs a photo", color = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton({ form = "dish:${dish.id}" }) { Icon(painterResource(R.drawable.ic_edit), "Edit ${dish.name}") }
+                    IconButton({ scope.launch { try { Session.run("set_dish_active", "dishId" to dish.id, "active" to !dish.active); load() } catch (e: ApiException) { problem = e.message } } }) {
+                        Icon(painterResource(if (dish.active) R.drawable.ic_visibility else R.drawable.ic_visibility_off), if (dish.active) "Hide ${dish.name}" else "Show ${dish.name}")
+                    }
                 }
             }
         }
