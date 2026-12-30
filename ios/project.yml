@@ -29,6 +29,7 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [location]
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        NSCameraUsageDescription: Takes photos of your dishes and your kitchen.
         NSLocationWhenInUseUsageDescription: Finds kitchens near you. If you sell, it also shows a buyer where their delivery is, only while you are delivering.
   FirstDoorKitchenTests:
     type: bundle.unit-test

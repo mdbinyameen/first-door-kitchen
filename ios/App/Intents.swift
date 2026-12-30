@@ -48,7 +48,7 @@ struct SendLastCall: AppIntent {
 
 struct KitchenShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: FindHomeFood(), phrases: ["Find food with \(.applicationName)"], shortTitle: "Find food", systemImageName: "door.left.hand.open")
+        AppShortcut(intent: FindHomeFood(), phrases: ["Find food with \(.applicationName)"], shortTitle: "Find food", systemImageName: "fork.knife")
         AppShortcut(intent: TrackMyOrder(), phrases: ["Track my \(.applicationName) order"], shortTitle: "Track order", systemImageName: "bag")
         AppShortcut(intent: CheckKitchenOrders(), phrases: ["Check my kitchen in \(.applicationName)"], shortTitle: "Kitchen orders", systemImageName: "frying.pan")
         AppShortcut(intent: SendLastCall(), phrases: ["Send a last call with \(.applicationName)"], shortTitle: "Last call", systemImageName: "bell")

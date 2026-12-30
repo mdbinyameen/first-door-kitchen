@@ -53,7 +53,7 @@ object Session {
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
-            connection.readTimeout = 20_000
+            connection.readTimeout = if (path == "api/draft_dish") 100_000 else 20_000
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             if (signedIn) token.value?.let { connection.setRequestProperty("Authorization", "Bearer $it") }

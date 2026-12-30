@@ -29,7 +29,7 @@ class DeliveryService : Service(), LocationListener {
         orderId = intent?.getStringExtra("orderId") ?: return START_NOT_STICKY.also { stopSelf() }
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("delivery", "Deliveries", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        startForeground(1, NotificationCompat.Builder(this, "delivery").setSmallIcon(R.drawable.ic_door).setContentIntent(open).setOngoing(true)
+        startForeground(1, NotificationCompat.Builder(this, "delivery").setSmallIcon(R.drawable.ic_food).setContentIntent(open).setOngoing(true)
             .setContentTitle("Sharing your location").setContentText("Your buyer can follow this delivery until you mark it as delivered.").build())
         val locations = getSystemService(LocationManager::class.java)
         try {

@@ -9,17 +9,19 @@ struct BrowseView: View {
     @State private var query = ""
     @State private var deliveryOnly = false
     @State private var avoid: Set<String> = []
+    @State private var type: FoodType?
+    @State private var diets: Set<String> = []
     @State private var kitchens: [Kitchen]?
     @State private var onMap = false
     @State private var problem: String?
     @State private var path: [String] = []
 
-    private struct Search: Equatable { var postcode: String, query: String, deliveryOnly: Bool, avoid: Set<String> }
+    private struct Search: Equatable { var postcode: String, query: String, deliveryOnly: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if postcode.isEmpty { welcome } else if onMap { map } else { list }
+                if postcode.isEmpty { welcome } else { VStack(spacing: 0) { choices; if onMap { map } else { list } } }
             }
             .navigationTitle(postcode.isEmpty ? "" : "Near \(postcode)")
             .navigationDestination(for: String.self) { KitchenView(kitchenId: $0) }
@@ -37,7 +39,7 @@ struct BrowseView: View {
                     }
                 }
             }
-            .task(id: Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, avoid: avoid)) {
+            .task(id: Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, avoid: avoid, type: type, diets: diets)) {
                 try? await Task.sleep(for: .milliseconds(300))
                 if !Task.isCancelled { await load() }
             }
@@ -47,11 +49,9 @@ struct BrowseView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .bottom, spacing: 10) {
-                ForEach(["a", "b", "c", "d"], id: \.self) { DoorView(kitchenId: $0, open: $0 == "b" ? 0.6 : 0) }
-            }.frame(height: 150)
-            Text("Dinner is cooking a few doors away").font(.largeTitle.bold())
-            Text("Order food made at home by registered cooks near you.")
+            HStack(spacing: 8) { ForEach(FoodType.allCases) { FoodPicture(url: nil, type: $0.rawValue).aspectRatio(1, contentMode: .fit) } }
+            Text("Home-cooked food from around the corner").font(.largeTitle.bold())
+            Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.")
             TextField("Your postcode", text: $typed).textFieldStyle(.roundedBorder).textContentType(.postalCode)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.search).onSubmit(start)
             Button(action: start) { Text("Find kitchens").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
@@ -60,25 +60,42 @@ struct BrowseView: View {
     }
     private func start() { postcode = typed.trimmingCharacters(in: .whitespaces).uppercased() }
 
+    private var choices: some View {
+        VStack(spacing: 8) {
+            row { ForEach(FoodType.allCases) { option in chip("\(option.emoji) \(option.label)", type == option) { type = type == option ? nil : option } } }
+            row { ForEach(Diet.names, id: \.self) { name in chip(name.capitalized, diets.contains(name)) { diets.formSymmetricDifference([name]) } } }
+        }.padding(.vertical, 8)
+    }
+    private func row(@ViewBuilder _ chips: () -> some View) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8, content: chips).padding(.horizontal) }
+    }
+    private func chip(_ label: String, _ on: Bool, _ tap: @escaping () -> Void) -> some View {
+        Toggle(label, isOn: Binding(get: { on }, set: { _ in tap() })).toggleStyle(.button).buttonStyle(.bordered).buttonBorderShape(.capsule)
+    }
+
     private var list: some View {
         List(kitchens ?? []) { kitchen in
             NavigationLink(value: kitchen.id) {
-                HStack(alignment: .top, spacing: 16) {
-                    DoorView(kitchenId: kitchen.id).frame(width: 52)
-                    VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 10) {
+                    let photos = kitchen.dishes.filter { $0.photoUrl != nil }.prefix(3)
+                    if !photos.isEmpty { HStack(spacing: 6) { ForEach(photos) { FoodPicture(url: $0.photoUrl).frame(height: 110) } } }
+                    HStack(alignment: .top, spacing: 14) {
+                        FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 60, height: 60)
+                        VStack(alignment: .leading, spacing: 4) {
                         Text(kitchen.name).font(.title3.weight(.semibold))
                         Text(kitchen.dishes.prefix(3).map(\.name).joined(separator: ", ")).lineLimit(2)
                         Text(kitchen.practical).font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                 }.padding(.vertical, 6)
             }
         }
         .listStyle(.plain)
-        .searchable(text: $query, prompt: "Dish, cuisine or kitchen")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, cuisine or kitchen")
         .refreshable { await load() }
         .overlay {
             if kitchens == nil { ProgressView() }
-            else if kitchens!.isEmpty { ContentUnavailableView("No kitchens match yet", systemImage: "door.left.hand.closed", description: Text("Try another dish, fewer filters or a nearby postcode.")) }
+            else if kitchens!.isEmpty { ContentUnavailableView("No kitchens match yet", systemImage: "fork.knife", description: Text("Try another dish, fewer filters or a nearby postcode.")) }
         }
     }
 
@@ -88,7 +105,7 @@ struct BrowseView: View {
                 let area = CLLocationCoordinate2D(latitude: kitchen.approximateLocation.lat, longitude: kitchen.approximateLocation.lng)
                 MapCircle(center: area, radius: 600).foregroundStyle(Color.doorBlue.opacity(0.15))
                 Annotation(kitchen.name, coordinate: area) {
-                    Button { path.append(kitchen.id) } label: { DoorView(kitchenId: kitchen.id).frame(width: 30).padding(7).contentShape(.rect) }
+                    Button { path.append(kitchen.id) } label: { FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 44, height: 44).contentShape(.rect) }
                         .accessibilityLabel(kitchen.name)
                 }
             }
@@ -98,7 +115,9 @@ struct BrowseView: View {
     private func load() async {
         guard !postcode.isEmpty else { return }
         do {
-            let found: KitchenList = try await session.call("search_kitchens", ["postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "avoidAllergens": Array(avoid)])
+            var search: [String: Any] = ["postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "avoidAllergens": Array(avoid), "diets": Array(diets)]
+            if let type { search["category"] = type.rawValue }
+            let found: KitchenList = try await session.call("search_kitchens", search)
             kitchens = found.kitchens
         } catch is CancellationError {} catch let error as URLError where error.code == .cancelled {} catch {
             problem = error.localizedDescription
@@ -148,8 +167,8 @@ struct KitchenView: View {
         List {
             if let kitchen {
                 Section {
-                    HStack(alignment: .bottom, spacing: 20) {
-                        DoorView(kitchenId: kitchen.id, open: basket.isEmpty ? 0 : 0.35).frame(width: 96).animation(.snappy, value: basket.isEmpty)
+                    HStack(spacing: 16) {
+                        FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(kitchen.name).font(.title.bold())
                             Text(kitchen.cuisine)
@@ -204,8 +223,10 @@ private struct DishRow: View {
     @Binding var count: Int
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if dish.photoUrl != nil { FoodPicture(url: dish.photoUrl).frame(height: 190) }
             HStack { Text(dish.name).font(.headline); Spacer(); Text(pounds(dish.pricePence)).monospacedDigit() }
             Text(dish.description)
+            if !dish.diets.isEmpty { Label(dish.dietText, systemImage: "leaf").font(.subheadline.weight(.medium)) }
             Text("Ingredients: \(dish.ingredients)").font(.subheadline).foregroundStyle(.secondary)
             Text(Allergens.summary(dish.allergens, detail: dish.allergenDetail)).font(.subheadline.weight(.medium))
             Stepper(count == 0 ? "Add" : "\(count) in basket", value: $count, in: 0...dish.portionsPerDay)

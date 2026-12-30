@@ -22,9 +22,27 @@ nonisolated enum Allergens {
     }
 }
 
+nonisolated enum FoodType: String, CaseIterable, Identifiable {
+    case meals, bakery, cakes, chaat, party
+    var id: Self { self }
+    var label: String { switch self { case .meals: "Meals"; case .bakery: "Bakery"; case .cakes: "Cakes and pastries"; case .chaat: "Chaat and snacks"; case .party: "Party orders" } }
+    var emoji: String { switch self { case .meals: "🍛"; case .bakery: "🥐"; case .cakes: "🎂"; case .chaat: "🥟"; case .party: "🎉" } }
+}
+
+nonisolated enum Diet { static let names = ["vegetarian", "vegan", "halal"] }
+
+/// A draft the seller checks. It never contains allergen answers.
+nonisolated struct Listing: Codable, Sendable {
+    struct Check: Codable, Sendable { var allergen: String, reason: String }
+    var name: String, description: String, ingredients: String, category: String, diets: [String], pricePence: Int?, portionsPerDay: Int?
+    var allergensToCheck: [Check], questions: [String]
+}
+
 nonisolated struct Dish: Codable, Identifiable, Hashable, Sendable {
     var id: String, name: String, description: String, pricePence: Int, ingredients: String
     var allergens: [String: String], allergenDetail: String, portionsPerDay: Int, active: Bool
+    var photoUrl: URL?, category: String, diets: [String]
+    var dietText: String { diets.filter { !($0 == "vegetarian" && diets.contains("vegan")) }.joined(separator: ", ").capitalizedFirst }
 }
 
 nonisolated struct Review: Codable, Hashable, Sendable { var rating: Int; var comment: String }
@@ -35,7 +53,7 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
     var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
     var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool
-    var dishes: [Dish], reviews: [Review]?
+    var dishes: [Dish], reviews: [Review]?, photoUrl: URL?
     // Only sent to the kitchen's owner.
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?
 }
@@ -47,11 +65,11 @@ nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     var id: String, kitchenId: String, kitchenName: String, status: String, payment: String, fulfilment: String, dueAt: String
     var items: [Item], subtotalPence: Int, deliveryFeePence: Int, totalPence: Int
     var note: String?, allergyNote: String?, reason: String?, paymentUrl: String?, pickup: Pickup?, courier: Courier?
-    var buyerName: String?, deliveryAddress: String?, reviewed: Bool
+    var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?
 
     var due: Date { (try? Date(dueAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? .distantPast }
     var isOpen: Bool { !["completed", "rejected", "cancelled"].contains(status) }
-    /// How far the front door has swung open, 0 to 1.
+    /// How far along the order is, 0 to 1.
     var progress: Double {
         ["placed": 0.1, "accepted": 0.25, "cooking": 0.5, "ready": 0.8, "out_for_delivery": 0.9, "completed": 1][status] ?? 0
     }
@@ -88,6 +106,8 @@ nonisolated struct Done: Codable, Sendable { init() {}; init(from decoder: any D
 
 nonisolated struct ApiError: LocalizedError { var message: String; var errorDescription: String? { message } }
 
+extension String { nonisolated var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }
+
 nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatted(.currency(code: "GBP")) }
 
 @Observable final class Session {
@@ -116,7 +136,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
         let base = Bundle.main.object(forInfoDictionaryKey: "FDKApiURL") as! String
         var request = URLRequest(url: URL(string: base)!.appending(path: path))
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = path == "api/draft_dish" ? 100 : 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token, path.hasPrefix("api/") { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

@@ -37,7 +37,7 @@ struct SellerView: View {
                     Section("Menu") {
                         ForEach(kitchen.dishes) { dish in
                             Button { sheet = .dish(dish) } label: {
-                                HStack { Text(dish.name); Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
+                                HStack(spacing: 12) { FoodPicture(url: dish.photoUrl, type: dish.category).frame(width: 44, height: 44); Text(dish.name); Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
                             }.tint(.primary)
                             .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
                         }
@@ -162,6 +162,7 @@ struct FormSheet<Content: View>: View {
     var body: some View {
         NavigationStack {
             Form { content(); ActionButton(title: save, problem: $problem) { try await work(); dismiss() }.disabled(!ready) }
+                .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Close") { dismiss() } }
                 .failure($problem)
@@ -174,6 +175,7 @@ private func pence(_ pounds: Double) -> Int { Int((pounds * 100).rounded()) }
 struct KitchenForm: View {
     @Environment(Session.self) private var session
     let kitchen: Kitchen?
+    @State private var photo: Data?
     @State private var name = ""
     @State private var about = ""
     @State private var cuisine = ""
@@ -190,6 +192,7 @@ struct KitchenForm: View {
 
     var body: some View {
         FormSheet(title: "Kitchen settings", save: "Save kitchen", work: save) {
+            PhotoField(title: "Kitchen picture", current: kitchen?.photoUrl, jpeg: $photo)
             Section { TextField("Kitchen name", text: $name); TextField("Type of food", text: $cuisine); TextField("About your cooking", text: $about, axis: .vertical) }
             Section { TextField("Address", text: $address); TextField("Postcode", text: $postcode).textInputAutocapitalization(.characters) } footer: {
                 Text("Buyers see only your rough area until you accept their order. Moving needs a new document check.")
@@ -220,10 +223,12 @@ struct KitchenForm: View {
         fee = Double(k.deliveryFeePence) / 100; minimum = Double(k.minimumOrderPence) / 100
     }
     private func save() async throws {
-        try await session.run("save_kitchen", [
+        var input: [String: Any] = [
             "name": name, "about": about, "cuisine": cuisine, "address": address, "postcode": postcode, "openDays": Array(days), "openFrom": from, "openTo": to,
             "noticeHours": notice, "offersDelivery": delivers, "deliveryRadiusKm": delivers ? radius : 0, "deliveryFeePence": delivers ? pence(fee) : 0, "minimumOrderPence": pence(minimum),
-        ])
+        ]
+        if let photo { input["photo"] = photo.base64EncodedString() }
+        try await session.run("save_kitchen", input)
     }
 }
 
@@ -250,6 +255,14 @@ struct DocumentsForm: View {
 struct DishForm: View {
     @Environment(Session.self) private var session
     let dish: Dish?
+    @State private var photo: Data?
+    @State private var notes = ""
+    @FocusState private var typing: Bool
+    @State private var type = FoodType.meals
+    @State private var diets: Set<String> = []
+    @State private var listing: Listing?
+    @State private var listingChecked = false
+    @State private var problem: String?
     @State private var name = ""
     @State private var about = ""
     @State private var ingredients = ""
@@ -263,17 +276,37 @@ struct DishForm: View {
     private var allClear: Bool { unanswered == 0 && answers.values.allSatisfy { $0 == "does_not_contain" } }
 
     var body: some View {
-        FormSheet(title: dish == nil ? "Add a dish" : "Edit dish", save: "Save dish", ready: unanswered == 0 && (!allClear || noneConfirmed), work: save) {
+        FormSheet(title: dish == nil ? "Add a dish" : "Edit dish", save: "Save dish", ready: unanswered == 0 && (!allClear || noneConfirmed) && (listing == nil || listingChecked), work: save) {
+            PhotoField(title: "Dish photo", current: dish?.photoUrl, jpeg: $photo)
+            Section {
+                TextField("What it is, price, how many", text: $notes, axis: .vertical).focused($typing)
+                ActionButton(title: "Write the listing for me", problem: $problem, work: write).disabled(photo == nil && notes.trimmingCharacters(in: .whitespaces).isEmpty)
+            } header: { Text("Quick start") } footer: { Text("Your photo and words go to Claude, an AI service, which drafts the form below. You check it, and you answer the allergens.") }
             Section { TextField("Dish name", text: $name); TextField("Description", text: $about, axis: .vertical)
                 LabeledContent("Price") { TextField("£", value: $price, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
                 Stepper("\(portions) portions a day", value: $portions, in: 1...1000)
                 TextField("All ingredients", text: $ingredients, axis: .vertical)
+                Picker("Food type", selection: $type) { ForEach(FoodType.allCases) { Text($0.label).tag($0) } }
+            }
+            if let listing {
+                Section("Check the draft") {
+                    ForEach(listing.questions, id: \.self) { Text($0) }
+                    Toggle("The ingredients above are complete and correct", isOn: $listingChecked)
+                }
             }
             Section {
+                ForEach(Diet.names, id: \.self) { diet in
+                    Toggle(diet.capitalized, isOn: Binding(get: { diets.contains(diet) }, set: { if $0 { diets.insert(diet) } else { diets.remove(diet) } }))
+                }
+            } header: { Text("Suitable for") } footer: { Text("Buyers filter by these. Only choose what you can stand behind.") }
+            Section {
                 ForEach(Allergens.names, id: \.self) { allergen in
-                    Picker(allergen.capitalized, selection: Binding(get: { answers[allergen] }, set: { answers[allergen] = $0 })) {
+                    Picker(selection: Binding(get: { answers[allergen] }, set: { answers[allergen] = $0 })) {
                         Text("Choose").tag(String?.none)
                         Text("Contains").tag(String?.some("contains")); Text("May contain").tag(String?.some("may_contain")); Text("Does not contain").tag(String?.some("does_not_contain"))
+                    } label: {
+                        Text(allergen.capitalized)
+                        if let hint = listing?.allergensToCheck.first(where: { $0.allergen == allergen }) { Text("Check: \(hint.reason)") }
                     }
                 }
                 TextField("Which cereals or nuts?", text: $detail)
@@ -283,13 +316,29 @@ struct DishForm: View {
             guard let dish, name.isEmpty else { return }
             name = dish.name; about = dish.description; ingredients = dish.ingredients; detail = dish.allergenDetail
             price = Double(dish.pricePence) / 100; portions = dish.portionsPerDay; answers = dish.allergens
+            type = FoodType(rawValue: dish.category) ?? .meals; diets = Set(dish.diets)
         }
+        .failure($problem)
         // A changed recipe makes the old allergen answers unreliable, so they are cleared.
         .onChange(of: ingredients) { old, _ in if !old.isEmpty { answers = [:]; noneConfirmed = false } }
     }
+    private func write() async throws {
+        typing = false
+        var input: [String: Any] = [:]
+        let words = notes.trimmingCharacters(in: .whitespaces)
+        if !words.isEmpty { input["notes"] = words }
+        if let photo { input["photo"] = photo.base64EncodedString() }
+        let made: Listing = try await session.call("draft_dish", input)
+        name = made.name; about = made.description; ingredients = made.ingredients
+        type = FoodType(rawValue: made.category) ?? type; diets = Set(made.diets)
+        if let value = made.pricePence { price = Double(value) / 100 }
+        if let value = made.portionsPerDay { portions = value }
+        answers = [:]; noneConfirmed = false; listingChecked = false; listing = made
+    }
     private func save() async throws {
         var input: [String: Any] = ["name": name, "description": about, "pricePence": pence(price), "ingredients": ingredients, "allergens": answers,
-                                    "allergenDetail": detail, "noAllergensConfirmed": noneConfirmed, "portionsPerDay": portions]
+                                    "allergenDetail": detail, "noAllergensConfirmed": noneConfirmed, "portionsPerDay": portions, "category": type.rawValue, "diets": Array(diets)]
+        if let photo { input["photo"] = photo.base64EncodedString() }
         if let dish { input["dishId"] = dish.id }
         try await session.run("save_dish", input)
     }
