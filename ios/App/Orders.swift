@@ -1,0 +1,126 @@
+import MapKit
+import SwiftUI
+
+struct OrdersView: View {
+    @Environment(Session.self) private var session
+    @State private var orders: [Order]?
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List(orders ?? []) { order in
+                NavigationLink(value: order.id) {
+                    HStack(spacing: 16) {
+                        DoorView(kitchenId: order.kitchenId, open: order.progress).frame(width: 44)
+                        VStack(alignment: .leading) {
+                            Text(order.kitchenName).font(.headline)
+                            Text(order.statusText)
+                            Text(order.due, format: .dateTime.weekday().day().month().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .overlay {
+                if orders == nil { ProgressView() }
+                else if orders!.isEmpty { ContentUnavailableView("No orders yet", systemImage: "bag", description: Text("Find a kitchen in Nearby and place your first order.")) }
+            }
+            .navigationTitle("Orders")
+            .navigationDestination(for: String.self) { OrderView(orderId: $0) }
+            .task { await load() }.refreshable { await load() }
+            .failure($problem)
+        }
+    }
+    private func load() async {
+        do { let list: OrderList = try await session.call("list_my_orders"); orders = list.orders } catch is CancellationError {} catch { problem = error.localizedDescription }
+    }
+}
+
+struct OrderView: View {
+    @Environment(Session.self) private var session
+    let orderId: String
+    @State private var order: Order?
+    @State private var payment: PaymentLink?
+    @State private var problem: String?
+    @State private var rating = 5
+    @State private var comment = ""
+
+    var body: some View {
+        List {
+            if let order {
+                Section {
+                    HStack(alignment: .bottom, spacing: 24) {
+                        DoorView(kitchenId: order.kitchenId, open: order.progress).frame(width: 120).animation(.easeInOut(duration: 0.6), value: order.progress)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(order.statusText).font(.title.bold())
+                            Text(order.kitchenName)
+                            Text(order.due, format: .dateTime.weekday(.wide).day().month().hour().minute())
+                        }
+                    }.accessibilityElement(children: .combine)
+                    if let reason = order.reason { Text("From the kitchen: \(reason)") }
+                    if order.payment == "refunded" { Text("Your payment is being refunded.") }
+                    if let link = PaymentLink(order) { Button("Pay \(pounds(order.totalPence))") { payment = link }.buttonStyle(.borderedProminent) }
+                }
+                if let courier = order.courier { spot("Your delivery", courier.lat, courier.lng) }
+                if let pickup = order.pickup {
+                    Section("Collect from") {
+                        Text(pickup.address).textSelection(.enabled)
+                        spot(order.kitchenName, pickup.lat, pickup.lng)
+                        Button("Get directions") {
+                            let place = MKMapItem(location: CLLocation(latitude: pickup.lat, longitude: pickup.lng), address: nil)
+                            place.name = order.kitchenName; place.openInMaps()
+                        }
+                    }
+                }
+                OrderItems(order: order)
+                if ["awaiting_payment", "placed"].contains(order.status) {
+                    ActionButton(title: "Cancel order", role: .destructive, problem: $problem) { self.order = try await session.call("cancel_order", ["orderId": orderId]) }
+                }
+                if order.status == "completed" && !order.reviewed {
+                    Section("How was it?") {
+                        Stepper("\(rating) out of 5", value: $rating, in: 1...5)
+                        TextField("Tell others about the food", text: $comment, axis: .vertical)
+                        ActionButton(title: "Post review", problem: $problem) {
+                            try await session.run("review_order", ["orderId": orderId, "rating": rating, "comment": comment]); self.order = try await session.call("get_order", ["orderId": orderId])
+                        }
+                    }
+                }
+            }
+        }
+        .overlay { if order == nil { ProgressView() } }
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // Checks for changes while this screen is visible. Remote push replaces this once Apple and Firebase keys exist.
+            while !Task.isCancelled {
+                do { order = try await session.call("get_order", ["orderId": orderId]) } catch { if order == nil && !Task.isCancelled { problem = error.localizedDescription } }
+                if order?.isOpen == false { return }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
+        .sheet(item: $payment) { SafariView(url: $0.url).ignoresSafeArea() }
+        .failure($problem)
+    }
+    private func spot(_ title: String, _ lat: Double, _ lng: Double) -> some View {
+        let point = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        return Map(position: .constant(.region(.init(center: point, latitudinalMeters: 1200, longitudinalMeters: 1200)))) { Marker(title, coordinate: point) }
+            .frame(height: 220).listRowInsets(EdgeInsets())
+    }
+}
+
+struct OrderItems: View {
+    let order: Order
+    var body: some View {
+        Section("Items") {
+            ForEach(order.items, id: \.dishId) { item in
+                VStack(alignment: .leading) {
+                    LabeledContent("\(item.quantity) × \(item.name)", value: pounds(item.quantity * item.pricePence))
+                    Text(Allergens.summary(item.allergens, detail: item.allergenDetail)).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            if order.deliveryFeePence > 0 { LabeledContent("Delivery", value: pounds(order.deliveryFeePence)) }
+            LabeledContent("Total", value: pounds(order.totalPence)).font(.headline)
+            if let allergy = order.allergyNote { Text("Allergies: \(allergy)").bold() }
+            if let note = order.note { Text("Note: \(note)") }
+        }
+    }
+}

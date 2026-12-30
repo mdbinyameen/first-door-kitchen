@@ -1,0 +1,31 @@
+import { allergenNames, runAction, type Context, type Scope } from './actions.ts'
+import { signUp } from './auth.ts'
+import type { Db } from './db.ts'
+
+export const demoPassword = 'demo-kitchen'
+
+/** Sample sellers for local use. Buyer sign-in: buyer@example.com. */
+export async function seedDemo(db: Db, baseUrl: string) {
+  if (db.prepare('SELECT 1 FROM users').get()) return
+  const sellers = [
+    { email: 'amina@example.com', name: 'Amina', kitchen: { name: "Amina's Weekend Biryani", cuisine: 'Pakistani', about: 'Slow-cooked biryani and curries, made to order at weekends.', postcode: 'E17 7JN', lat: 51.5843, lng: -0.0216, openDays: [0, 6], noticeHours: 18, offersDelivery: true, deliveryRadiusKm: 5, deliveryFeePence: 250, minimumOrderPence: 1000 },
+      dishes: [
+        { name: 'Chicken biryani', description: 'Basmati rice layered with spiced chicken and fried onion.', pricePence: 950, ingredients: 'Basmati rice, chicken, yoghurt, onion, tomato, ginger, garlic, spices', contains: ['milk'], may: ['mustard', 'nuts'], detail: 'May contain almond' },
+        { name: 'Chana masala', description: 'Chickpeas in a tomato and ginger sauce.', pricePence: 650, ingredients: 'Chickpeas, tomato, onion, ginger, garlic, spices', contains: [], may: ['mustard'], detail: '' }] },
+    { email: 'grace@example.com', name: 'Grace', kitchen: { name: "Grace's Bakes", cuisine: 'Cakes and bakes', about: 'Celebration cakes and party trays. Order early.', postcode: 'E17 9QT', lat: 51.5902, lng: -0.0101, openDays: [1, 2, 3, 4, 5, 6], noticeHours: 48, offersDelivery: false, deliveryRadiusKm: 0, deliveryFeePence: 0, minimumOrderPence: 1500 },
+      dishes: [{ name: 'Lemon drizzle loaf', description: 'Serves eight.', pricePence: 1500, ingredients: 'Wheat flour, butter, sugar, eggs, lemon', contains: ['gluten', 'milk', 'eggs'], may: ['nuts'], detail: 'Wheat. May contain almond and hazelnut' }] },
+  ]
+  for (const { email, name, kitchen: { lat, lng, ...kitchen }, dishes } of sellers) {
+    await signUp(db, { email, name, password: demoPassword })
+    const { id } = db.prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: string }
+    const c: Context = { db, baseUrl, now: () => new Date(), findPostcode: async () => ({ lat, lng }), user: { id, name, scopes: ['order', 'kitchen', 'admin'] as Scope[] } }
+    const saved = await runAction('save_kitchen', { ...kitchen, address: '1 Example Street', openFrom: '11:00', openTo: '20:00' }, c) as { id: string }
+    for (const { contains, may, detail, ...dish } of dishes as (typeof sellers)[number]['dishes']) {
+      await runAction('save_dish', { ...dish, allergenDetail: detail, portionsPerDay: 20, allergens: Object.fromEntries(allergenNames.map(a =>
+        [a, (contains as string[]).includes(a) ? 'contains' : (may as string[]).includes(a) ? 'may_contain' : 'does_not_contain'])) }, c)
+    }
+    await runAction('submit_kitchen_documents', { registrationRef: 'DEMO', hygieneCertificateRef: 'DEMO', insuranceRef: 'DEMO', documentsExpire: '2099-01-01', sellerIsResponsible: true }, c)
+    await runAction('review_kitchen', { kitchenId: saved.id, decision: 'approve', message: 'Demo kitchen' }, c)
+  }
+  await signUp(db, { email: 'buyer@example.com', name: 'Sam', password: demoPassword })
+}

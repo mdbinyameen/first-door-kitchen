@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline/promises'
+import { actions } from './actions.ts'
+
+const server = (process.env.FDK_URL ?? 'http://localhost:8420').replace(/\/$/, '')
+const tokenFile = join(homedir(), '.config', 'first-door-kitchen', 'token.json')
+const [command, ...rest] = process.argv.slice(2)
+
+function savedToken() {
+  if (process.env.FDK_TOKEN) return process.env.FDK_TOKEN
+  // A token is only sent to the server that issued it.
+  try { const saved = JSON.parse(readFileSync(tokenFile, 'utf8')); return saved.server === server ? saved.token as string : undefined } catch { return undefined }
+}
+async function call(path: string, body: unknown) {
+  const token = savedToken()
+  const response = await fetch(server + path, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(token && path.startsWith('/api/') && { authorization: `Bearer ${token}` }) },
+  })
+  const result = await response.json() as Record<string, unknown>
+  if (!response.ok) throw new Error(String(result.error))
+  return result
+}
+
+try {
+  if (!command || command === 'help') {
+    console.log(`fdk <action> [JSON]     for example: fdk search_kitchens '{"postcode":"E17 7JN"}'
+fdk sign-in             or: fdk sign-up. Set FDK_EMAIL, FDK_PASSWORD and FDK_NAME to skip the questions.
+fdk schema <action>     show the JSON an action takes
+Server: ${server} (change with FDK_URL)\n`)
+    for (const a of actions) console.log(`${a.name.padEnd(28)}${a.description.split('. ')[0]}`)
+  } else if (command === 'sign-in' || command === 'sign-up') {
+    const ask = createInterface({ input: process.stdin, output: process.stdout })
+    const answer = async (name: string, label: string) => process.env[name] ?? await ask.question(`${label}: `)
+    const body = { email: await answer('FDK_EMAIL', 'Email'), password: await answer('FDK_PASSWORD', 'Password (shown as you type)'),
+      ...(command === 'sign-up' && { name: await answer('FDK_NAME', 'Name') }) }
+    ask.close()
+    const { token } = await call(`/auth/${command}`, body)
+    mkdirSync(dirname(tokenFile), { recursive: true })
+    writeFileSync(tokenFile, JSON.stringify({ server, token }), { mode: 0o600 })
+    console.log('Signed in.')
+  } else if (command === 'schema') {
+    const z = await import('zod/v4')
+    const found = actions.find(a => a.name === rest[0])
+    if (!found) throw new Error(`Unknown action: ${rest[0]}`)
+    console.log(JSON.stringify(z.toJSONSchema(found.input, { io: 'input' }), null, 2))
+  } else {
+    console.log(JSON.stringify(await call(`/api/${encodeURIComponent(command)}`, JSON.parse(rest[0] ?? '{}')), null, 2))
+  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error)
+  process.exitCode = 1
+}

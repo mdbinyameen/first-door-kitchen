@@ -1,0 +1,116 @@
+package com.firstdoorkitchen
+
+import java.text.NumberFormat
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.serialization.Serializable
+
+val ukTime: ZoneId = ZoneId.of("Europe/London")
+
+fun pounds(pence: Int): String = NumberFormat.getCurrencyInstance(Locale.UK).format(pence / 100.0)
+fun shortTime(iso: String): String = Instant.parse(iso).atZone(ukTime).format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.UK))
+
+val allergenNames = listOf(
+    "celery", "gluten", "crustaceans", "eggs", "fish", "lupin", "milk", "molluscs", "mustard", "nuts", "peanuts", "sesame", "soya", "sulphites",
+)
+
+/** Unanswered allergens are listed as unknown. They must never read as "free from". */
+fun allergenSummary(answers: Map<String, String>, detail: String): String {
+    val contains = allergenNames.filter { answers[it] == "contains" }
+    val may = allergenNames.filter { answers[it] == "may_contain" }
+    val unknown = allergenNames.filter { answers[it] !in setOf("contains", "may_contain", "does_not_contain") }
+    return listOfNotNull(
+        when {
+            contains.isNotEmpty() -> "Contains ${contains.joinToString()}."
+            unknown.isEmpty() && may.isEmpty() -> "Seller lists none of the 14 allergens."
+            else -> null
+        },
+        unknown.takeIf { it.isNotEmpty() }?.let { "Not known: ${it.joinToString()}." },
+        may.takeIf { it.isNotEmpty() }?.let { "May contain ${it.joinToString()}." },
+        detail.takeIf { it.isNotBlank() },
+    ).joinToString(" ")
+}
+
+@Serializable data class Point(val lat: Double, val lng: Double)
+
+@Serializable data class Dish(
+    val id: String, val name: String, val description: String, val pricePence: Int, val ingredients: String,
+    val allergens: Map<String, String>, val allergenDetail: String, val portionsPerDay: Int, val active: Boolean,
+)
+
+@Serializable data class Review(val rating: Int, val comment: String)
+
+@Serializable data class Kitchen(
+    val id: String, val name: String, val about: String, val cuisine: String, val area: String, val distanceKm: Double? = null,
+    val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
+    val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
+    val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
+    // Only sent to the kitchen's owner.
+    val status: String? = null, val address: String? = null, val postcode: String? = null,
+    val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0,
+) {
+    val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
+    val practical: String get() = listOfNotNull(
+        distanceKm?.let { "$it km" }, if (offersDelivery) "Pickup or delivery" else "Pickup only",
+        rating?.let { "${String.format(Locale.UK, "%.1f", it)} from $reviewCount reviews" },
+    ).joinToString()
+
+    /** The first moment this kitchen can take an order. */
+    fun firstSlot(now: ZonedDateTime = ZonedDateTime.now()): ZonedDateTime? {
+        val earliest = now.withZoneSameInstant(ukTime).plusHours(noticeHours.toLong()).plusMinutes(5)
+        return (0L..60L).firstNotNullOfOrNull { offset ->
+            val day = earliest.plusDays(offset)
+            val opens = maxOf(day.with(LocalTime.parse(openFrom)), earliest)
+            opens.takeIf { day.dayOfWeek.value % 7 in openDays && opens <= day.with(LocalTime.parse(openTo)) }
+        }
+    }
+}
+
+val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thursday", 5 to "Friday", 6 to "Saturday", 0 to "Sunday")
+
+@Serializable data class OrderItem(
+    val dishId: String, val name: String, val quantity: Int, val pricePence: Int, val allergens: Map<String, String>, val allergenDetail: String,
+)
+@Serializable data class Pickup(val address: String, val lat: Double, val lng: Double)
+@Serializable data class Courier(val lat: Double, val lng: Double, val updatedAt: String)
+
+@Serializable data class Order(
+    val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val fulfilment: String, val dueAt: String,
+    val items: List<OrderItem>, val deliveryFeePence: Int, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
+    val reason: String? = null, val paymentUrl: String? = null, val pickup: Pickup? = null, val courier: Courier? = null,
+    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean,
+) {
+    val isOpen: Boolean get() = status !in setOf("completed", "rejected", "cancelled")
+
+    /** How far the front door has swung open, 0 to 1. */
+    val progress: Float get() = when (status) {
+        "placed" -> .1f; "accepted" -> .25f; "cooking" -> .5f; "ready" -> .8f; "out_for_delivery" -> .9f; "completed" -> 1f; else -> 0f
+    }
+    val statusText: String get() = when (status) {
+        "awaiting_payment" -> "Waiting for payment"
+        "placed" -> "Waiting for the kitchen"
+        "accepted" -> "Accepted"
+        "cooking" -> "Cooking"
+        "ready" -> if (fulfilment == "pickup") "Ready to collect" else "Packed"
+        "out_for_delivery" -> "On its way"
+        "completed" -> "Completed"
+        "rejected" -> "Declined"
+        else -> "Cancelled"
+    }
+    val nextStatus: Pair<String, String>? get() = when (status) {
+        "accepted" -> "cooking" to "Start cooking"
+        "cooking" -> "ready" to "Mark as ready"
+        "ready" -> if (fulfilment == "pickup") "completed" to "Mark as collected" else "out_for_delivery" to "Start delivery"
+        "out_for_delivery" -> "completed" to "Mark as delivered"
+        else -> null
+    }
+}
+
+@Serializable data class Notice(val id: String, val title: String, val body: String)
+@Serializable data class KitchenList(val kitchens: List<Kitchen>)
+@Serializable data class OrderList(val orders: List<Order>)
+@Serializable data class NoticeList(val notifications: List<Notice>)

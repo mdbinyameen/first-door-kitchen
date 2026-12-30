@@ -1,0 +1,68 @@
+# First Door Kitchen
+
+A UK marketplace for food cooked by registered home kitchens. Buyers order for pickup or delivery. Sellers set their menu, days and notice period.
+
+| Folder | What it is |
+|---|---|
+| `server/` | Rules, app API, payment page, MCP server and `fdk` command line. Node 26, SQLite |
+| `ios/` | iPhone app: SwiftUI, Siri and Shortcuts actions |
+| `android/` | Android app: Jetpack Compose, AppFunctions for Gemini |
+| `scripts/` | Version numbers and Google Play uploads |
+
+Every feature is one entry in `server/src/actions.ts`. The API, MCP tools, command line and `openapi.json` come from that list.
+
+## Run it
+
+```sh
+cd server && npm ci && npm run dev      # http://localhost:8420 with demo data
+cd ios && xcodegen && open FirstDoorKitchen.xcodeproj
+cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
+```
+
+Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller). Search near `E17 7JN`.
+
+Staff approve sellers from the command line. Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review` and `fdk review_kitchen`.
+
+## Assistants
+
+Assistants that support remote MCP servers connect to `https://<your server>/mcp`. The person signs in and chooses whether the assistant can order, manage their kitchen, or both. An assistant can prepare an order, but the buyer pays on the payment page. Staff actions are never available to assistants.
+
+Gemini on Android uses AppFunctions, which needs acceptance into [Google's preview](https://developer.android.com/ai/appfunctions).
+
+## From issue to Google Play
+
+1. Open an issue with the Feature or Bug form.
+2. Add the `ready` label. A linked branch is created.
+3. Open a pull request with `Closes #12`. CI tests the server and Android, and the iPhone app when its code changes. Squash-merge it so the title sets the version.
+4. Merging an `android/` or `server/` change runs CI again, creates a version and GitHub release, and sends the app to Play internal testing.
+5. Run **Promote on Play** to move it to closed testing, then production.
+
+Until Play is connected, step 4 attaches a debug APK to the release and skips Play.
+
+### Connect Google Play once
+
+1. Create a Play Console app with the package name `com.firstdoorkitchen.app`.
+2. Make an upload key and keep a backup outside this repository:
+   `keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000`
+3. In Google Cloud, enable the Google Play Android Developer API and create a service account with a JSON key. In Play Console, invite that account and allow it to manage releases for this app.
+4. Add the settings below. `gh secret set` asks for each value, so it stays out of your shell history.
+
+```sh
+base64 -i upload.jks | gh secret set FDK_KEYSTORE_BASE64
+gh secret set FDK_KEYSTORE_PASSWORD
+gh secret set FDK_KEY_PASSWORD
+gh secret set FDK_KEY_ALIAS --body upload
+gh secret set PLAY_SERVICE_ACCOUNT_JSON < service-account.json
+gh variable set FDK_API_URL --body https://your-server
+```
+
+5. Google needs the first bundle uploaded by hand. Download the `.aab` from the GitHub release and upload it to internal testing.
+6. Releases arrive as drafts. After Google accepts the app, run `gh variable set PLAY_RELEASE_STATUS --body completed` to send them straight to testers.
+
+## Before real customers
+
+- Payments are a test page and take no money. The server refuses to start with `NODE_ENV=production` until Stripe is connected.
+- Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
+- Sellers type document references. There is no photo upload, and staff check them by hand.
+- Email addresses are not verified, and there is no password reset.
+- Reports to HMRC, terms, a privacy policy and platform liability need professional advice.

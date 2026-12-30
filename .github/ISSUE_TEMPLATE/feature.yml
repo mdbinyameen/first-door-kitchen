@@ -1,0 +1,13 @@
+name: Feature
+description: Something buyers, sellers or staff should be able to do
+title: "feat: "
+labels: [feature]
+body:
+  - type: textarea
+    id: need
+    attributes: { label: Who needs what, and why? }
+    validations: { required: true }
+  - type: textarea
+    id: done
+    attributes: { label: It is done when, description: List what someone can check in the app. }
+    validations: { required: true }

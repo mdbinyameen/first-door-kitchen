@@ -1,0 +1,13 @@
+node_modules/
+*.db
+*.db-*
+.DS_Store
+build/
+.gradle/
+local.properties
+*.jks
+*.keystore
+DerivedData/
+ios/*.xcodeproj/
+.kotlin/
+ios/App/Info.plist

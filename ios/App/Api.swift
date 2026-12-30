@@ -1,0 +1,146 @@
+import Foundation
+import Observation
+import Security
+
+nonisolated struct Point: Codable, Hashable, Sendable { var lat: Double; var lng: Double }
+
+nonisolated enum Allergens {
+    static let names = ["celery", "gluten", "crustaceans", "eggs", "fish", "lupin", "milk", "molluscs", "mustard", "nuts", "peanuts", "sesame", "soya", "sulphites"]
+
+    /// Unanswered allergens are listed as unknown. They must never read as "free from".
+    static func summary(_ answers: [String: String], detail: String) -> String {
+        let contains = names.filter { answers[$0] == "contains" }
+        let may = names.filter { answers[$0] == "may_contain" }
+        let unknown = names.filter { !["contains", "may_contain", "does_not_contain"].contains(answers[$0]) }
+        var parts: [String] = []
+        if !contains.isEmpty { parts.append("Contains \(contains.joined(separator: ", ")).") }
+        else if unknown.isEmpty && may.isEmpty { parts.append("Seller lists none of the 14 allergens.") }
+        if !unknown.isEmpty { parts.append("Not known: \(unknown.joined(separator: ", ")).") }
+        if !may.isEmpty { parts.append("May contain \(may.joined(separator: ", ")).") }
+        if !detail.isEmpty { parts.append(detail) }
+        return parts.joined(separator: " ")
+    }
+}
+
+nonisolated struct Dish: Codable, Identifiable, Hashable, Sendable {
+    var id: String, name: String, description: String, pricePence: Int, ingredients: String
+    var allergens: [String: String], allergenDetail: String, portionsPerDay: Int, active: Bool
+}
+
+nonisolated struct Review: Codable, Hashable, Sendable { var rating: Int; var comment: String }
+
+nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
+    var id: String, name: String, about: String, cuisine: String, area: String
+    var approximateLocation: Point, distanceKm: Double?
+    var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
+    var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
+    var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool
+    var dishes: [Dish], reviews: [Review]?
+    // Only sent to the kitchen's owner.
+    var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?
+}
+
+nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
+    struct Item: Codable, Hashable, Sendable { var dishId: String, name: String, quantity: Int, pricePence: Int, allergens: [String: String], allergenDetail: String }
+    struct Pickup: Codable, Hashable, Sendable { var address: String, lat: Double, lng: Double }
+    struct Courier: Codable, Hashable, Sendable { var lat: Double, lng: Double, updatedAt: String }
+    var id: String, kitchenId: String, kitchenName: String, status: String, payment: String, fulfilment: String, dueAt: String
+    var items: [Item], subtotalPence: Int, deliveryFeePence: Int, totalPence: Int
+    var note: String?, allergyNote: String?, reason: String?, paymentUrl: String?, pickup: Pickup?, courier: Courier?
+    var buyerName: String?, deliveryAddress: String?, reviewed: Bool
+
+    var due: Date { (try? Date(dueAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? .distantPast }
+    var isOpen: Bool { !["completed", "rejected", "cancelled"].contains(status) }
+    /// How far the front door has swung open, 0 to 1.
+    var progress: Double {
+        ["placed": 0.1, "accepted": 0.25, "cooking": 0.5, "ready": 0.8, "out_for_delivery": 0.9, "completed": 1][status] ?? 0
+    }
+    var statusText: String {
+        switch status {
+        case "awaiting_payment": "Waiting for payment"
+        case "placed": "Waiting for the kitchen"
+        case "accepted": "Accepted"
+        case "cooking": "Cooking"
+        case "ready": fulfilment == "pickup" ? "Ready to collect" : "Packed"
+        case "out_for_delivery": "On its way"
+        case "completed": "Completed"
+        case "rejected": "Declined"
+        default: "Cancelled"
+        }
+    }
+    var nextStatus: (value: String, label: String)? {
+        switch status {
+        case "accepted": ("cooking", "Start cooking")
+        case "cooking": ("ready", "Mark as ready")
+        case "ready": fulfilment == "pickup" ? ("completed", "Mark as collected") : ("out_for_delivery", "Start delivery")
+        case "out_for_delivery": ("completed", "Mark as delivered")
+        default: nil
+        }
+    }
+}
+
+nonisolated struct Notice: Codable, Identifiable, Hashable, Sendable { var id: String, title: String, body: String, orderId: String?, kitchenId: String?, createdAt: Double }
+
+nonisolated struct KitchenList: Codable, Sendable { var kitchens: [Kitchen] }
+nonisolated struct OrderList: Codable, Sendable { var orders: [Order] }
+nonisolated struct NoticeList: Codable, Sendable { var notifications: [Notice] }
+nonisolated struct Done: Codable, Sendable { init() {}; init(from decoder: any Decoder) {} }
+
+nonisolated struct ApiError: LocalizedError { var message: String; var errorDescription: String? { message } }
+
+nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatted(.currency(code: "GBP")) }
+
+@Observable final class Session {
+    static let shared = Session()
+    private(set) var token: String? = Keychain.read()
+    var signedIn: Bool { token != nil }
+
+    private struct Token: Codable { var token: String }
+
+    func signIn(email: String, password: String, name: String?) async throws {
+        let body = ["email": email, "password": password, "name": name].compactMapValues { $0 }
+        let result: Token = try await send(name == nil ? "auth/sign-in" : "auth/sign-up", body)
+        Keychain.write(result.token)
+        token = result.token
+    }
+    func signOut() { Keychain.write(nil); token = nil }
+    func deleteAccount(email: String, password: String) async throws {
+        let _: Done = try await send("auth/delete-account", ["email": email, "password": password])
+        signOut()
+    }
+
+    func call<T: Decodable>(_ action: String, _ input: [String: Any] = [:]) async throws -> T { try await send("api/\(action)", input) }
+    func run(_ action: String, _ input: [String: Any] = [:]) async throws { let _: Done = try await call(action, input) }
+
+    private func send<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
+        let base = Bundle.main.object(forInfoDictionaryKey: "FDKApiURL") as! String
+        var request = URLRequest(url: URL(string: base)!.appending(path: path))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, path.hasPrefix("api/") { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await URLSession.shared.data(for: request) }
+        catch let error as URLError where error.code != .cancelled { throw ApiError(message: "Can't reach First Door Kitchen. Check your connection and try again.") }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            if (response as? HTTPURLResponse)?.statusCode == 401, path.hasPrefix("api/") { signOut() }
+            throw ApiError(message: (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "Something went wrong. Try again.")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+private enum Keychain {
+    static let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "first-door-kitchen", kSecAttrAccount: "session"]
+    static func read() -> String? {
+        var item: CFTypeRef?
+        SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &item)
+        return (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    static func write(_ value: String?) {
+        SecItemDelete(query as CFDictionary)
+        guard let value else { return }
+        SecItemAdd(query.merging([kSecValueData: Data(value.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)
+    }
+}

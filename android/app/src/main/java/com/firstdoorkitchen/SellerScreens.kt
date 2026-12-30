@@ -1,0 +1,258 @@
+package com.firstdoorkitchen
+
+import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
+
+private fun pence(text: String): Int = try { BigDecimal(text.trim().removePrefix("£")).movePointRight(2).intValueExact() }
+    catch (e: ArithmeticException) { throw ApiException("Enter prices like 8.50.") } catch (e: NumberFormatException) { throw ApiException("Enter prices like 8.50.") }
+private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString()
+
+@Composable fun SellerScreen(onOrder: (String) -> Unit) {
+    var kitchen by remember { mutableStateOf<Kitchen?>(null) }
+    var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    var form by rememberSaveable { mutableStateOf("") } // "settings", "documents", "dish:" or "dish:<id>"
+    var message by rememberSaveable { mutableStateOf("") }
+    val load = suspend {
+        try {
+            kitchen = Session.call("get_my_kitchen")
+            orders = Session.call<OrderList>("list_kitchen_orders").orders
+        } catch (e: ApiException) { if (e.status == 404) kitchen = null else throw e }
+        loaded = true
+    }
+    Refresh(form, everySeconds = 15) { load() }
+    if (!loaded) return Waiting()
+    val done = { form = "" }
+    BackHandler(form.isNotEmpty(), done)
+    when {
+        form == "settings" -> return KitchenForm(kitchen, done)
+        form == "documents" -> return DocumentsForm(done)
+        form.startsWith("dish:") -> return DishForm(kitchen?.dishes?.find { it.id == form.removePrefix("dish:") }, done)
+    }
+    val k = kitchen ?: return Page {
+        item {
+            Title("Cook at home? Sell to people nearby.")
+            Text("You need council food registration (free), a hygiene certificate and insurance. We check the references before you go live.", Modifier.padding(vertical = 12.dp))
+            Button({ form = "settings" }) { Text("Set up my kitchen") }
+        }
+    }
+    Page {
+        item {
+            Title(k.name)
+            when (k.status) {
+                "pending" -> Text("We're checking your documents. You can add dishes while you wait.")
+                "suspended" -> Text("Your kitchen is suspended. Check your updates in Account.")
+                "draft" -> { Text("Your kitchen isn't live yet. Send your documents to start selling."); Button({ form = "documents" }) { Text("Send documents") } }
+            }
+            Heading("Orders")
+            if (orders.isEmpty()) Quiet("Paid orders appear here.")
+        }
+        items(orders.size, { orders[it].id }) {
+            val o = orders[it]
+            Column(Modifier.fillMaxWidth().clickable { onOrder(o.id) }.padding(vertical = 10.dp)) {
+                Text(shortTime(o.dueAt), fontWeight = FontWeight.SemiBold)
+                Text(o.items.joinToString { i -> "${i.quantity} × ${i.name}" })
+                Text(if (o.status == "placed") "Needs your answer" else o.statusText, color = if (o.status == "placed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (o.allergyNote != null) Text("Has an allergy note", fontWeight = FontWeight.Bold)
+            }
+            HorizontalDivider()
+        }
+        item { Heading("Menu") }
+        items(k.dishes.size, { k.dishes[it].id }) {
+            val dish = k.dishes[it]
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Line(dish.name, if (dish.active) pounds(dish.pricePence) else "Hidden")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ form = "dish:${dish.id}" }) { Text("Edit") }
+                    Act(if (dish.active) "Hide" else "Show", Modifier.weight(1f, false), quiet = true) { Session.run("set_dish_active", "dishId" to dish.id, "active" to !dish.active); load() }
+                }
+            }
+        }
+        item {
+            Button({ form = "dish:" }) { Text("Add a dish") }
+            if (k.status == "live") {
+                Heading("Last call")
+                Field("Orders close at 6pm today", message) { message = it }
+                Act("Send to followers", enabled = message.isNotBlank()) { Session.run("send_last_call", "message" to message); message = "" }
+                Quiet("You can send one every 24 hours.")
+            }
+            Heading("Totals")
+            Line("Completed orders", "${k.orderCount}"); Line("Sales", pounds(k.salesPence)); Line("Followers", "${k.followerCount}")
+            TextButton({ form = "settings" }) { Text("Kitchen settings") }
+        }
+    }
+}
+
+@Composable fun SellerOrderScreen(id: String) {
+    val context = LocalContext.current
+    var order by remember { mutableStateOf<Order?>(null) }
+    var allergyConfirmed by rememberSaveable { mutableStateOf(false) }
+    var refused by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        if (answers[Manifest.permission.ACCESS_COARSE_LOCATION] == true) DeliveryService.start(context, id) else refused = true
+    }
+    Refresh(id) { order = Session.call<OrderList>("list_kitchen_orders", "includeFinished" to true).orders.find { it.id == id } }
+    val o = order ?: return Waiting()
+    val answer: suspend (Boolean) -> Unit = { order = Session.call("respond_to_order", "orderId" to id, "accept" to it, "allergyConfirmed" to allergyConfirmed) }
+    Page {
+        item {
+            Title(o.statusText)
+            Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", shortTime(o.dueAt))
+            o.deliveryAddress?.let { Text(it) }
+            OrderItems(o)
+            if (o.status == "placed") {
+                o.allergyNote?.let { Toggle("I can safely make this for someone with: $it", allergyConfirmed) { on -> allergyConfirmed = on } }
+                Act("Accept order", enabled = o.allergyNote == null || allergyConfirmed) { answer(true) }
+                Act("Decline and refund", quiet = true) { answer(false) }
+            }
+            o.nextStatus?.let { (next, label) ->
+                Act(label, Modifier.padding(top = 16.dp)) { order = Session.call("update_order_status", "orderId" to id, "status" to next); if (next == "completed") DeliveryService.stop(context) }
+            }
+            if (o.status == "out_for_delivery") {
+                Quiet("Your buyer sees where you are only until you mark this as delivered.")
+                OutlinedButton({
+                    ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
+                }, Modifier.fillMaxWidth()) { Text("Share my location with the buyer") }
+            }
+        }
+    }
+    Problem("Turn on location for First Door in Settings so the buyer can follow the delivery.".takeIf { refused }) { refused = false }
+}
+
+@Composable private fun KitchenForm(k: Kitchen?, done: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(k?.name.orEmpty()) }
+    var cuisine by rememberSaveable { mutableStateOf(k?.cuisine.orEmpty()) }
+    var about by rememberSaveable { mutableStateOf(k?.about.orEmpty()) }
+    var address by rememberSaveable { mutableStateOf(k?.address.orEmpty()) }
+    var postcode by rememberSaveable { mutableStateOf(k?.postcode.orEmpty()) }
+    var days by rememberSaveable { mutableStateOf(k?.openDays ?: listOf(6, 0)) }
+    var from by rememberSaveable { mutableStateOf(k?.openFrom ?: "11:00") }
+    var to by rememberSaveable { mutableStateOf(k?.openTo ?: "20:00") }
+    var notice by rememberSaveable { mutableIntStateOf(k?.noticeHours ?: 24) }
+    var delivers by rememberSaveable { mutableStateOf(k?.offersDelivery ?: false) }
+    var radius by rememberSaveable { mutableIntStateOf(k?.deliveryRadiusKm?.toInt()?.coerceAtLeast(1) ?: 3) }
+    var fee by rememberSaveable { mutableStateOf(price(k?.deliveryFeePence ?: 250)) }
+    var minimum by rememberSaveable { mutableStateOf(price(k?.minimumOrderPence ?: 0)) }
+    Page {
+        item {
+            TextButton(done) { Text("Back") }
+            Title("Kitchen settings")
+            Field("Kitchen name", name) { name = it }; Field("Type of food", cuisine) { cuisine = it }; Field("About your cooking", about, lines = 3) { about = it }
+            Field("Address", address) { address = it }; Field("Postcode", postcode) { postcode = it.uppercase() }
+            Quiet("Buyers see only your rough area until you accept their order. Moving needs a new document check.")
+            Heading("Opening days")
+            weekDays.forEach { (day, label) -> Toggle(label, day in days) { days = if (it) days + day else days - day } }
+            Field("Open from", from) { from = it }; Field("Open until", to) { to = it }
+            Counter("Order $notice hours ahead", notice, 0..720, 6) { notice = it }
+            Heading("Orders")
+            Field("Minimum order in pounds", minimum, keyboard = KeyboardType.Decimal) { minimum = it }
+            Toggle("I deliver", delivers) { delivers = it }
+            if (delivers) { Counter("Within $radius km", radius, 1..30) { radius = it }; Field("Delivery fee in pounds", fee, keyboard = KeyboardType.Decimal) { fee = it } }
+            Act("Save kitchen") {
+                Session.run(
+                    "save_kitchen", "name" to name, "about" to about, "cuisine" to cuisine, "address" to address, "postcode" to postcode, "openDays" to days,
+                    "openFrom" to from, "openTo" to to, "noticeHours" to notice, "offersDelivery" to delivers, "deliveryRadiusKm" to if (delivers) radius else 0,
+                    "deliveryFeePence" to if (delivers) pence(fee) else 0, "minimumOrderPence" to pence(minimum),
+                )
+                done()
+            }
+        }
+    }
+}
+
+@Composable private fun DocumentsForm(done: () -> Unit) {
+    var registration by rememberSaveable { mutableStateOf("") }
+    var hygiene by rememberSaveable { mutableStateOf("") }
+    var insurance by rememberSaveable { mutableStateOf("") }
+    var expires by rememberSaveable { mutableStateOf("") }
+    var agreed by rememberSaveable { mutableStateOf(false) }
+    Page {
+        item {
+            TextButton(done) { Text("Back") }
+            Title("Your documents")
+            Field("Council registration reference", registration) { registration = it }
+            Quiet("Register with your council at least 28 days before you start trading. It's free.")
+            Field("Hygiene certificate number", hygiene) { hygiene = it }; Field("Insurance policy number", insurance) { insurance = it }
+            Field("First one expires, such as 2027-06-30", expires) { expires = it }
+            Toggle("I run this food business. I'm responsible for food safety and for my allergen answers.", agreed) { agreed = it }
+            Act("Send for checking", enabled = agreed && listOf(registration, hygiene, insurance, expires).all { it.isNotBlank() }) {
+                Session.run("submit_kitchen_documents", "registrationRef" to registration, "hygieneCertificateRef" to hygiene, "insuranceRef" to insurance, "documentsExpire" to expires.trim(), "sellerIsResponsible" to true)
+                done()
+            }
+        }
+    }
+}
+
+@Composable private fun DishForm(dish: Dish?, done: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(dish?.name.orEmpty()) }
+    var about by rememberSaveable { mutableStateOf(dish?.description.orEmpty()) }
+    var cost by rememberSaveable { mutableStateOf(dish?.let { price(it.pricePence) }.orEmpty()) }
+    var portions by rememberSaveable { mutableIntStateOf(dish?.portionsPerDay ?: 10) }
+    var ingredients by rememberSaveable { mutableStateOf(dish?.ingredients.orEmpty()) }
+    var answers by rememberSaveable { mutableStateOf(dish?.allergens ?: emptyMap()) }
+    var detail by rememberSaveable { mutableStateOf(dish?.allergenDetail.orEmpty()) }
+    var noneConfirmed by rememberSaveable { mutableStateOf(false) }
+    val unanswered = allergenNames.count { it !in answers }
+    val allClear = unanswered == 0 && answers.values.all { it == "does_not_contain" }
+    Page {
+        item {
+            TextButton(done) { Text("Back") }
+            Title(if (dish == null) "Add a dish" else "Edit dish")
+            Field("Dish name", name) { name = it }; Field("Description", about, lines = 2) { about = it }
+            Field("Price in pounds", cost, keyboard = KeyboardType.Decimal) { cost = it }
+            Counter("$portions portions a day", portions, 1..1000) { portions = it }
+            // A changed recipe makes the old allergen answers unreliable, so they are cleared.
+            Field("All ingredients", ingredients, lines = 3) { if (it != ingredients) { ingredients = it; answers = emptyMap(); noneConfirmed = false } }
+            Heading("Allergens")
+            Quiet(if (unanswered > 0) "$unanswered still to answer." else "Name each cereal and nut below, for example wheat or almond.")
+        }
+        items(allergenNames.size, { allergenNames[it] }) {
+            val allergen = allergenNames[it]
+            Text(allergen.replaceFirstChar(Char::uppercase), Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("contains" to "Contains", "may_contain" to "May contain", "does_not_contain" to "None").forEach { (value, label) ->
+                    FilterChip(answers[allergen] == value, { answers = answers + (allergen to value) }, { Text(label) })
+                }
+            }
+        }
+        item {
+            Field("Which cereals or nuts?", detail) { detail = it }
+            if (allClear) Toggle("I've checked: this dish has none of the 14 allergens", noneConfirmed) { noneConfirmed = it }
+            Act("Save dish", enabled = unanswered == 0 && (!allClear || noneConfirmed)) {
+                Session.run(
+                    "save_dish", "dishId" to dish?.id, "name" to name, "description" to about, "pricePence" to pence(cost), "ingredients" to ingredients,
+                    "allergens" to answers, "allergenDetail" to detail, "noAllergensConfirmed" to noneConfirmed, "portionsPerDay" to portions,
+                )
+                done()
+            }
+        }
+    }
+}

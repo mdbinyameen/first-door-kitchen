@@ -1,0 +1,273 @@
+package com.firstdoorkitchen
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.util.Locale
+import kotlinx.coroutines.delay
+
+private fun Context.pay(order: Order) { order.paymentUrl?.let { CustomTabsIntent.Builder().build().launchUrl(this, it.toUri()) } }
+private fun Context.showMap(lat: Double, lng: Double, label: String) {
+    val place = "geo:$lat,$lng?q=$lat,$lng(${android.net.Uri.encode(label)})".toUri()
+    try { startActivity(Intent(Intent.ACTION_VIEW, place)) }
+    catch (e: ActivityNotFoundException) { CustomTabsIntent.Builder().build().launchUrl(this, "https://www.google.com/maps/search/?api=1&query=$lat,$lng".toUri()) }
+}
+
+@Composable fun BrowseScreen(onKitchen: (String) -> Unit) {
+    var postcode by rememberSaveable { mutableStateOf(Session.postcode) }
+    var typed by rememberSaveable { mutableStateOf("") }
+    if (postcode.isEmpty()) return Page {
+        item {
+            Row(Modifier.height(150.dp).padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("a", "b", "c", "d").forEach { Door(it, Modifier.weight(1f), if (it == "b") .6f else 0f) }
+            }
+            Text("Dinner is cooking a few doors away", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text("Order food made at home by registered cooks near you.", Modifier.padding(vertical = 12.dp))
+            Field("Your postcode", typed) { typed = it.uppercase() }
+            Act("Find kitchens", enabled = typed.isNotBlank()) {
+                Session.run("search_kitchens", "postcode" to typed.trim())
+                Session.postcode = typed.trim(); postcode = typed.trim()
+            }
+        }
+    }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var delivers by rememberSaveable { mutableStateOf(false) }
+    var avoid by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
+    Refresh(postcode, query, delivers, avoid) {
+        delay(300)
+        kitchens = Session.call<KitchenList>("search_kitchens", "postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "avoidAllergens" to avoid).kitchens
+    }
+    Page {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) { Title("Near $postcode", Modifier.weight(1f)); TextButton({ Session.postcode = ""; postcode = "" }) { Text("Change") } }
+            Field("Dish, cuisine or kitchen", query) { query = it }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(delivers, { delivers = !delivers }, { Text("Delivers to me") })
+                allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
+            }
+        }
+        val found = kitchens
+        if (found == null) item { Waiting() }
+        else if (found.isEmpty()) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or a nearby postcode.") }
+        else items(found.size, { found[it].id }) { index ->
+            val k = found[index]
+            Row(Modifier.fillMaxWidth().clickable { onKitchen(k.id) }.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Door(k.id, Modifier.width(52.dp))
+                Column {
+                    Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(k.dishes.take(3).joinToString { it.name }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Quiet(k.practical)
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable fun KitchenScreen(id: String, onOrdered: (String) -> Unit) {
+    var kitchen by remember { mutableStateOf<Kitchen?>(null) }
+    var basket by rememberSaveable { mutableStateOf(emptyMap<String, Int>()) }
+    var checkingOut by rememberSaveable { mutableStateOf(false) }
+    var reporting by rememberSaveable { mutableStateOf(false) }
+    var report by rememberSaveable { mutableStateOf("") }
+    val token by Session.token.collectAsStateWithLifecycle()
+    Refresh(id) { kitchen = Session.call("get_kitchen", "kitchenId" to id) }
+    val k = kitchen ?: return Waiting()
+    if (checkingOut) return SignedIn("Sign in to order") { Checkout(k, basket, { checkingOut = false }) { basket = emptyMap(); checkingOut = false; onOrdered(it) } }
+    Page(footer = {
+        if (basket.isNotEmpty()) Button({ checkingOut = true }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text("Choose a time, ${pounds(k.dishes.sumOf { it.pricePence * (basket[it.id] ?: 0) })}")
+        }
+    }) {
+        item {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Door(k.id, Modifier.width(96.dp), if (basket.isEmpty()) 0f else .35f)
+                Column { Title(k.name); Text(k.cuisine) }
+            }
+            Text(k.about, Modifier.padding(vertical = 12.dp))
+            Text("Open ${k.days}, ${k.openFrom} to ${k.openTo}. Order ${k.noticeHours} hours ahead.")
+            Text(if (k.offersDelivery) "Pickup, or delivery for ${pounds(k.deliveryFeePence)}." else "Pickup only, around ${k.area}.")
+            if (token != null) Act(if (k.following) "Unfollow" else "Follow for last calls", Modifier.padding(top = 8.dp), quiet = true) {
+                Session.run("follow_kitchen", "kitchenId" to id, "follow" to !k.following); kitchen = k.copy(following = !k.following)
+            }
+            Heading("Menu")
+        }
+        items(k.dishes.size, { k.dishes[it].id }) { index ->
+            val dish = k.dishes[index]
+            val count = basket[dish.id] ?: 0
+            Column(Modifier.padding(vertical = 10.dp)) {
+                Line(dish.name, pounds(dish.pricePence))
+                Text(dish.description)
+                Quiet("Ingredients: ${dish.ingredients}")
+                Text(allergenSummary(dish.allergens, dish.allergenDetail), fontWeight = FontWeight.Medium)
+                if (count == 0) OutlinedButton({ basket = basket + (dish.id to 1) }) { Text("Add") }
+                else Counter("$count in basket", count, 0..dish.portionsPerDay) { basket = if (it == 0) basket - dish.id else basket + (dish.id to it) }
+            }
+            HorizontalDivider()
+        }
+        item {
+            if (k.reviews.isNotEmpty()) Heading("Reviews")
+            k.reviews.forEach { Text("${it.rating} out of 5", fontWeight = FontWeight.SemiBold); if (it.comment.isNotEmpty()) Text(it.comment) }
+            Quiet("The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.")
+            if (token != null) TextButton({ reporting = !reporting }) { Text("Report a problem") }
+            if (reporting) {
+                Field("What happened?", report, lines = 3) { report = it }
+                Act("Send report", enabled = report.isNotBlank(), quiet = true) { Session.run("report_kitchen", "kitchenId" to id, "reason" to report); report = ""; reporting = false }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Checkout(k: Kitchen, basket: Map<String, Int>, onBack: () -> Unit, onOrdered: (String) -> Unit) {
+    val context = LocalContext.current
+    val first = remember { k.firstSlot() }
+    var day by rememberSaveable { mutableStateOf((first?.toLocalDate() ?: LocalDate.now(ukTime)).toString()) }
+    var time by rememberSaveable { mutableStateOf(first?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: k.openFrom) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var delivery by rememberSaveable { mutableStateOf(false) }
+    var address by rememberSaveable { mutableStateOf("") }
+    var postcode by rememberSaveable { mutableStateOf(Session.postcode) }
+    var allergy by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    val chosen = k.dishes.filter { it.id in basket }
+    Page {
+        item {
+            TextButton(onBack) { Text("Back to menu") }
+            Title("Checkout")
+            chosen.forEach { Line("${basket[it.id]} × ${it.name}", pounds(it.pricePence * basket.getValue(it.id))); Quiet(allergenSummary(it.allergens, it.allergenDetail)) }
+            if (k.offersDelivery) Toggle("Deliver to me for ${pounds(k.deliveryFeePence)}", delivery) { delivery = it }
+            if (delivery) { Field("Address", address) { address = it }; Field("Postcode", postcode) { postcode = it.uppercase() } }
+            Heading("When")
+            OutlinedButton({ picking = true }, Modifier.fillMaxWidth()) { Text(LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK))) }
+            Field("Time, such as 18:30", time) { time = it }
+            Quiet("${k.days}, ${k.openFrom} to ${k.openTo} UK time, with ${k.noticeHours} hours' notice.")
+            Heading("For the cook")
+            Field("Any allergies?", allergy, lines = 2) { allergy = it }
+            Quiet("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.")
+            Field("Note", note, lines = 2) { note = it }
+            Line("Total", pounds(chosen.sumOf { it.pricePence * basket.getValue(it.id) } + if (delivery) k.deliveryFeePence else 0))
+            Act("Continue to payment") {
+                val at = try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())) } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
+                val order = Session.call<Order>(
+                    "place_order", "kitchenId" to k.id, "items" to chosen.map { mapOf("dishId" to it.id, "quantity" to basket[it.id]) },
+                    "fulfilment" to if (delivery) "delivery" else "pickup", "dueAt" to at.atZone(ukTime).toInstant(),
+                    "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
+                    "allergyNote" to allergy.ifBlank { null }, "note" to note.ifBlank { null },
+                )
+                context.pay(order); onOrdered(order.id)
+            }
+        }
+    }
+    if (picking) {
+        val picker = rememberDatePickerState(LocalDate.parse(day).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
+        DatePickerDialog({ picking = false }, {
+            TextButton({ picker.selectedDateMillis?.let { day = Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate().toString() }; picking = false }) { Text("Choose day") }
+        }) { DatePicker(picker) }
+    }
+}
+
+@Composable fun OrdersScreen(onOrder: (String) -> Unit) {
+    var orders by remember { mutableStateOf<List<Order>?>(null) }
+    Refresh(everySeconds = 15) { orders = Session.call<OrderList>("list_my_orders").orders }
+    val list = orders ?: return Waiting()
+    Page {
+        item { Title("Orders"); if (list.isEmpty()) Quiet("Find a kitchen in Nearby and place your first order.") }
+        items(list.size, { list[it].id }) {
+            val order = list[it]
+            Row(Modifier.fillMaxWidth().clickable { onOrder(order.id) }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Door(order.kitchenId, Modifier.width(44.dp), order.progress)
+                Column { Text(order.kitchenName, fontWeight = FontWeight.SemiBold); Text(order.statusText); Quiet(shortTime(order.dueAt)) }
+            }
+        }
+    }
+}
+
+@Composable fun OrderScreen(id: String) {
+    val context = LocalContext.current
+    var order by remember { mutableStateOf<Order?>(null) }
+    var rating by rememberSaveable { mutableIntStateOf(5) }
+    var comment by rememberSaveable { mutableStateOf("") }
+    val reload = suspend { order = Session.call("get_order", "orderId" to id) }
+    Refresh(id, everySeconds = 8) { reload() }
+    val o = order ?: return Waiting()
+    Page {
+        item {
+            Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Door(o.kitchenId, Modifier.width(120.dp), o.progress)
+                Column { Title(o.statusText); Text(o.kitchenName); Text(shortTime(o.dueAt)) }
+            }
+            o.reason?.let { Text("From the kitchen: $it") }
+            if (o.payment == "refunded") Text("Your payment is being refunded.")
+            if (o.paymentUrl != null) Button({ context.pay(o) }, Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("Pay ${pounds(o.totalPence)}") }
+            o.courier?.let { Button({ context.showMap(it.lat, it.lng, "Your delivery") }, Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("See your delivery on the map") } }
+            o.pickup?.let {
+                Heading("Collect from"); Text(it.address)
+                OutlinedButton({ context.showMap(it.lat, it.lng, o.kitchenName) }) { Text("Get directions") }
+            }
+            OrderItems(o)
+            if (o.status == "awaiting_payment" || o.status == "placed") Act("Cancel order", quiet = true) { order = Session.call("cancel_order", "orderId" to id) }
+            if (o.status == "completed" && !o.reviewed) {
+                Heading("How was it?")
+                Counter("$rating out of 5", rating, 1..5) { rating = it }
+                Field("Tell others about the food", comment, lines = 2) { comment = it }
+                Act("Post review") { Session.run("review_order", "orderId" to id, "rating" to rating, "comment" to comment); reload() }
+            }
+        }
+    }
+}
+
+@Composable fun OrderItems(o: Order) {
+    Heading("Items")
+    o.items.forEach { Line("${it.quantity} × ${it.name}", pounds(it.quantity * it.pricePence)); Quiet(allergenSummary(it.allergens, it.allergenDetail)) }
+    if (o.deliveryFeePence > 0) Line("Delivery", pounds(o.deliveryFeePence))
+    Line("Total", pounds(o.totalPence))
+    o.allergyNote?.let { Text("Allergies: $it", fontWeight = FontWeight.Bold) }
+    o.note?.let { Text("Note: $it") }
+}

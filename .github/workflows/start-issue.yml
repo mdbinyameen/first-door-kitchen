@@ -1,0 +1,21 @@
+name: Start issue
+# Adding the "ready" label to an issue creates its linked branch.
+on:
+  issues: { types: [labeled] }
+permissions: { contents: write, issues: write }
+jobs:
+  branch:
+    if: github.event.label.name == 'ready'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      TITLE: ${{ github.event.issue.title }}
+    steps:
+      - run: |
+          words=$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | cut -c1-50 | sed 's/^-*//; s/-*$//')
+          branch="$ISSUE-$words"
+          if gh api "repos/$GH_REPO/branches/$branch" --silent 2>/dev/null; then echo "Branch already exists"; exit 0; fi
+          gh issue develop "$ISSUE" --name "$branch" --base main
+          gh issue comment "$ISSUE" --body "Branch ready: \`git fetch && git switch $branch\`. Open a pull request with \`Closes #$ISSUE\`."

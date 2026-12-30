@@ -1,0 +1,65 @@
+name: CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  workflow_call:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: { contents: read, pull-requests: read }
+jobs:
+  linked-issue:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      TITLE: ${{ github.event.pull_request.title }}
+      BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - run: |
+          grep -qiE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<< "$BODY" || { echo "::error::Link an issue in the description, such as: Closes #12"; exit 1; }
+          grep -qE '^(feat|fix|chore|docs|refactor|test|ci)(\(.+\))?: ' <<< "$TITLE" || { echo "::error::Start the title with feat:, fix:, chore:, docs:, refactor:, test: or ci:"; exit 1; }
+
+  server:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26, cache: npm, cache-dependency-path: server/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node --test ../scripts/*.test.ts
+
+  android:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: android } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+
+  ios-changes:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    outputs: { ios: "${{ steps.files.outputs.ios }}" }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", PR: "${{ github.event.pull_request.number }}" }
+    steps:
+      - id: files
+        run: gh pr diff "$PR" --name-only | grep -qE '^(ios/|\.github/workflows/ci\.yml)' && echo ios=true >> "$GITHUB_OUTPUT" || echo ios=false >> "$GITHUB_OUTPUT"
+
+  # Mac minutes cost much more than Linux minutes, so this runs only when iPhone code changes.
+  ios:
+    needs: ios-changes
+    if: needs.ios-changes.outputs.ios == 'true'
+    runs-on: xcode-27
+    defaults: { run: { working-directory: ios } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: command -v xcodegen || brew install xcodegen
+      - run: |
+          xcodegen
+          device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild test -project FirstDoorKitchen.xcodeproj -scheme FirstDoorKitchen -destination "id=$device" CODE_SIGNING_ALLOWED=NO

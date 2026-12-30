@@ -1,0 +1,296 @@
+import CoreLocation
+import SwiftUI
+
+struct SellerView: View {
+    @Environment(Session.self) private var session
+    @State private var kitchen: Kitchen?
+    @State private var orders: [Order] = []
+    @State private var loaded = false
+    @State private var problem: String?
+    @State private var sheet: Sheet?
+    @State private var lastCall = ""
+    @State private var calling = false
+
+    enum Sheet: Identifiable {
+        case settings, documents, dish(Dish?)
+        var id: String { switch self { case .settings: "settings"; case .documents: "documents"; case .dish(let dish): dish?.id ?? "new" } }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let kitchen {
+                    if kitchen.status != "live" { Section { StatusNote(status: kitchen.status ?? "") { sheet = .documents } } }
+                    Section("Orders") {
+                        if orders.isEmpty { Text("Paid orders appear here.").foregroundStyle(.secondary) }
+                        ForEach(orders) { order in
+                            NavigationLink { SellerOrderView(order: order) } label: {
+                                VStack(alignment: .leading) {
+                                    Text(order.due, format: .dateTime.weekday().day().month().hour().minute()).font(.headline)
+                                    Text(order.items.map { "\($0.quantity) × \($0.name)" }.joined(separator: ", "))
+                                    Text(order.status == "placed" ? "Needs your answer" : order.statusText).foregroundStyle(order.status == "placed" ? Color.doorBlue : .secondary)
+                                    if order.allergyNote != nil { Label("Allergy note", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()) }
+                                }
+                            }
+                        }
+                    }
+                    Section("Menu") {
+                        ForEach(kitchen.dishes) { dish in
+                            Button { sheet = .dish(dish) } label: {
+                                HStack { Text(dish.name); Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
+                            }.tint(.primary)
+                            .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
+                        }
+                        Button("Add a dish", systemImage: "plus") { sheet = .dish(nil) }
+                    }
+                    Section("Totals") {
+                        LabeledContent("Completed orders", value: "\(kitchen.orderCount ?? 0)")
+                        LabeledContent("Sales", value: pounds(kitchen.salesPence ?? 0))
+                        LabeledContent("Followers", value: "\(kitchen.followerCount ?? 0)")
+                        if kitchen.status == "live" { Button("Send a last call") { calling = true } }
+                        Button("Kitchen settings") { sheet = .settings }
+                    }
+                } else if loaded {
+                    Section {
+                        Text("Cook at home? Sell to people nearby.").font(.title2.bold())
+                        Text("You need council food registration (free), a hygiene certificate and insurance. We check the references before you go live.")
+                        Button("Set up my kitchen") { sheet = .settings }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle(kitchen?.name ?? "My kitchen")
+            .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }
+            .refreshable { await load() }
+            .sheet(item: $sheet, onDismiss: { Task { await load() } }) {
+                switch $0 {
+                case .settings: KitchenForm(kitchen: kitchen)
+                case .documents: DocumentsForm()
+                case .dish(let dish): DishForm(dish: dish)
+                }
+            }
+            .alert("Send a last call", isPresented: $calling) {
+                TextField("Orders close at 6pm today", text: $lastCall)
+                Button("Send to followers") { Task { await attempt { try await session.run("send_last_call", ["message": lastCall]); lastCall = "" } } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("You can send one every 24 hours.") }
+            .failure($problem)
+        }
+    }
+    private func attempt(_ work: () async throws -> Void) async { do { try await work(); await load() } catch { problem = error.localizedDescription } }
+    private func load() async {
+        do {
+            kitchen = try await session.call("get_my_kitchen")
+            let list: OrderList = try await session.call("list_kitchen_orders"); orders = list.orders
+        } catch let error as ApiError where error.message.contains("no kitchen yet") { kitchen = nil }
+        catch { if !loaded && !Task.isCancelled { problem = error.localizedDescription } }
+        loaded = true
+    }
+}
+
+private struct StatusNote: View {
+    let status: String
+    let open: () -> Void
+    var body: some View {
+        switch status {
+        case "pending": Text("We're checking your documents. You can add dishes while you wait.")
+        case "suspended": Text("Your kitchen is suspended. Check your updates in Account.")
+        default:
+            Text("Your kitchen isn't live yet. Send your documents to start selling.")
+            Button("Send documents", action: open)
+        }
+    }
+}
+
+struct SellerOrderView: View {
+    @Environment(Session.self) private var session
+    @State var order: Order
+    @State private var allergyConfirmed = false
+    @State private var problem: String?
+
+    var body: some View {
+        List {
+            Section {
+                Text(order.statusText).font(.title.bold())
+                LabeledContent("For", value: order.buyerName ?? "")
+                LabeledContent(order.fulfilment == "pickup" ? "Pickup" : "Delivery") { Text(order.due, format: .dateTime.weekday().day().month().hour().minute()) }
+                if let address = order.deliveryAddress { Text(address).textSelection(.enabled) }
+            }
+            OrderItems(order: order)
+            if order.status == "placed" {
+                Section {
+                    if let allergy = order.allergyNote { Toggle("I can safely make this for someone with: \(allergy)", isOn: $allergyConfirmed) }
+                    ActionButton(title: "Accept order", problem: $problem) { try await answer(true) }.disabled(order.allergyNote != nil && !allergyConfirmed)
+                    ActionButton(title: "Decline and refund", role: .destructive, problem: $problem) { try await answer(false) }
+                }
+            } else if let next = order.nextStatus {
+                Section {
+                    ActionButton(title: next.label, problem: $problem) { order = try await session.call("update_order_status", ["orderId": order.id, "status": next.value]) }
+                } footer: { if order.status == "out_for_delivery" { Text("The buyer can see your location until you mark this as delivered or leave this screen.") } }
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: order.status) { if order.status == "out_for_delivery" { await shareLocation() } }
+        .failure($problem)
+    }
+    private func answer(_ accept: Bool) async throws {
+        order = try await session.call("respond_to_order", ["orderId": order.id, "accept": accept, "allergyConfirmed": allergyConfirmed])
+    }
+    private func shareLocation() async {
+        let background = CLBackgroundActivitySession()
+        defer { background.invalidate() }
+        CLLocationManager().requestWhenInUseAuthorization()
+        var sent = Date.distantPast
+        do {
+            for try await update in CLLocationUpdate.liveUpdates(.automotiveNavigation) {
+                if update.authorizationDenied { problem = "Turn on location for First Door in Settings so the buyer can follow the delivery."; return }
+                guard let place = update.location, Date.now.timeIntervalSince(sent) > 8 else { continue }
+                sent = .now
+                // A missed update is harmless: the next one replaces it.
+                try? await session.run("share_delivery_location", ["orderId": order.id, "lat": place.coordinate.latitude, "lng": place.coordinate.longitude])
+            }
+        } catch {}
+    }
+}
+
+struct FormSheet<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String, save: String
+    var ready = true
+    let work: () async throws -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var problem: String?
+    var body: some View {
+        NavigationStack {
+            Form { content(); ActionButton(title: save, problem: $problem) { try await work(); dismiss() }.disabled(!ready) }
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Close") { dismiss() } }
+                .failure($problem)
+        }
+    }
+}
+
+private func pence(_ pounds: Double) -> Int { Int((pounds * 100).rounded()) }
+
+struct KitchenForm: View {
+    @Environment(Session.self) private var session
+    let kitchen: Kitchen?
+    @State private var name = ""
+    @State private var about = ""
+    @State private var cuisine = ""
+    @State private var address = ""
+    @State private var postcode = ""
+    @State private var days: Set<Int> = [6, 0]
+    @State private var from = "11:00"
+    @State private var to = "20:00"
+    @State private var notice = 24
+    @State private var delivers = false
+    @State private var radius = 3.0
+    @State private var fee = 2.5
+    @State private var minimum = 0.0
+
+    var body: some View {
+        FormSheet(title: "Kitchen settings", save: "Save kitchen", work: save) {
+            Section { TextField("Kitchen name", text: $name); TextField("Type of food", text: $cuisine); TextField("About your cooking", text: $about, axis: .vertical) }
+            Section { TextField("Address", text: $address); TextField("Postcode", text: $postcode).textInputAutocapitalization(.characters) } footer: {
+                Text("Buyers see only your rough area until you accept their order. Moving needs a new document check.")
+            }
+            Section("Opening days") {
+                ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { day in
+                    Toggle(Calendar.current.standaloneWeekdaySymbols[day], isOn: Binding(get: { days.contains(day) }, set: { if $0 { days.insert(day) } else { days.remove(day) } }))
+                }
+                LabeledContent("From") { TextField("11:00", text: $from).multilineTextAlignment(.trailing) }
+                LabeledContent("Until") { TextField("20:00", text: $to).multilineTextAlignment(.trailing) }
+                Stepper("Order \(notice) hours ahead", value: $notice, in: 0...720, step: 6)
+            }
+            Section {
+                LabeledContent("Minimum order") { money($minimum) }
+                Toggle("I deliver", isOn: $delivers)
+                if delivers {
+                    Stepper("Within \(radius.formatted()) km", value: $radius, in: 1...30)
+                    LabeledContent("Delivery fee") { money($fee) }
+                }
+            }
+        }.onAppear(perform: fill)
+    }
+    private func money(_ value: Binding<Double>) -> some View { TextField("£", value: value, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
+    private func fill() {
+        guard let k = kitchen, name.isEmpty else { return }
+        name = k.name; about = k.about; cuisine = k.cuisine; address = k.address ?? ""; postcode = k.postcode ?? ""; days = Set(k.openDays)
+        from = k.openFrom; to = k.openTo; notice = k.noticeHours; delivers = k.offersDelivery; radius = max(1, k.deliveryRadiusKm)
+        fee = Double(k.deliveryFeePence) / 100; minimum = Double(k.minimumOrderPence) / 100
+    }
+    private func save() async throws {
+        try await session.run("save_kitchen", [
+            "name": name, "about": about, "cuisine": cuisine, "address": address, "postcode": postcode, "openDays": Array(days), "openFrom": from, "openTo": to,
+            "noticeHours": notice, "offersDelivery": delivers, "deliveryRadiusKm": delivers ? radius : 0, "deliveryFeePence": delivers ? pence(fee) : 0, "minimumOrderPence": pence(minimum),
+        ])
+    }
+}
+
+struct DocumentsForm: View {
+    @Environment(Session.self) private var session
+    @State private var registration = ""
+    @State private var hygiene = ""
+    @State private var insurance = ""
+    @State private var expires = Date.now.addingTimeInterval(180 * 86400)
+    @State private var agreed = false
+    var body: some View {
+        FormSheet(title: "Your documents", save: "Send for checking", ready: agreed && !registration.isEmpty && !hygiene.isEmpty && !insurance.isEmpty, work: {
+            let day = expires.formatted(.iso8601.year().month().day())
+            try await session.run("submit_kitchen_documents", ["registrationRef": registration, "hygieneCertificateRef": hygiene, "insuranceRef": insurance, "documentsExpire": day, "sellerIsResponsible": true])
+        }) {
+            Section { TextField("Council registration reference", text: $registration); TextField("Hygiene certificate number", text: $hygiene); TextField("Insurance policy number", text: $insurance)
+                DatePicker("First one expires", selection: $expires, in: Date.now..., displayedComponents: .date)
+            } footer: { Text("Register with your council at least 28 days before you start trading. It's free.") }
+            Toggle("I run this food business. I'm responsible for food safety and for my allergen answers.", isOn: $agreed)
+        }
+    }
+}
+
+struct DishForm: View {
+    @Environment(Session.self) private var session
+    let dish: Dish?
+    @State private var name = ""
+    @State private var about = ""
+    @State private var ingredients = ""
+    @State private var detail = ""
+    @State private var price = 8.0
+    @State private var portions = 10
+    @State private var noneConfirmed = false
+    @State private var answers: [String: String] = [:]
+
+    private var unanswered: Int { Allergens.names.count { answers[$0] == nil } }
+    private var allClear: Bool { unanswered == 0 && answers.values.allSatisfy { $0 == "does_not_contain" } }
+
+    var body: some View {
+        FormSheet(title: dish == nil ? "Add a dish" : "Edit dish", save: "Save dish", ready: unanswered == 0 && (!allClear || noneConfirmed), work: save) {
+            Section { TextField("Dish name", text: $name); TextField("Description", text: $about, axis: .vertical)
+                LabeledContent("Price") { TextField("£", value: $price, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
+                Stepper("\(portions) portions a day", value: $portions, in: 1...1000)
+                TextField("All ingredients", text: $ingredients, axis: .vertical)
+            }
+            Section {
+                ForEach(Allergens.names, id: \.self) { allergen in
+                    Picker(allergen.capitalized, selection: Binding(get: { answers[allergen] }, set: { answers[allergen] = $0 })) {
+                        Text("Choose").tag(String?.none)
+                        Text("Contains").tag(String?.some("contains")); Text("May contain").tag(String?.some("may_contain")); Text("Does not contain").tag(String?.some("does_not_contain"))
+                    }
+                }
+                TextField("Which cereals or nuts?", text: $detail)
+                if allClear { Toggle("I've checked: this dish has none of the 14 allergens", isOn: $noneConfirmed) }
+            } header: { Text("Allergens") } footer: { Text(unanswered > 0 ? "\(unanswered) still to answer." : "Name each cereal and nut, for example wheat or almond.") }
+        }.onAppear {
+            guard let dish, name.isEmpty else { return }
+            name = dish.name; about = dish.description; ingredients = dish.ingredients; detail = dish.allergenDetail
+            price = Double(dish.pricePence) / 100; portions = dish.portionsPerDay; answers = dish.allergens
+        }
+        // A changed recipe makes the old allergen answers unreliable, so they are cleared.
+        .onChange(of: ingredients) { old, _ in if !old.isEmpty { answers = [:]; noneConfirmed = false } }
+    }
+    private func save() async throws {
+        var input: [String: Any] = ["name": name, "description": about, "pricePence": pence(price), "ingredients": ingredients, "allergens": answers,
+                                    "allergenDetail": detail, "noAllergensConfirmed": noneConfirmed, "portionsPerDay": portions]
+        if let dish { input["dishId"] = dish.id }
+        try await session.run("save_dish", input)
+    }
+}
