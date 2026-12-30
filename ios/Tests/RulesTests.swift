@@ -35,6 +35,10 @@ struct RulesTests {
         await #expect(throws: ApiError.self) { try await PhotoPolish.versions(of: Data("not a photo".utf8)) }
     }
 
+    @Test func amountsReadTheWaySellersBuyThem() {
+        #expect([measured(5000, "g"), measured(999.5, "g"), measured(1250, "ml"), measured(12, "each")] == ["5 kg", "999.5 g", "1.25 litres", "12"])
+    }
+
     @Test func basketAddsUpAndFollowsTheMenu() {
         func dish(_ id: String, _ price: Int) -> Dish { Dish(id: id, name: id, description: "", pricePence: price, ingredients: "", allergens: [:], allergenDetail: "", portionsPerDay: 10, active: true, photoUrl: nil, smallPhotoUrl: nil, category: "meals", diets: []) }
         func kitchen(_ id: String, _ dishes: [Dish]) -> Kitchen {

@@ -17,6 +17,12 @@ class RulesTest {
         assertNull(basket.with("a", 0)!!.with("b", 0))
     }
 
+    @Test fun amountsReadTheWaySellersBuyThem() {
+        assertEquals(listOf("5 kg", "999.5 g", "1.25 litres", "12"), listOf(measured(5000.0, "g"), measured(999.5, "g"), measured(1250.0, "ml"), measured(12.0, "each")))
+        assertEquals(1500.0, toUnits("1,5", Measure.Kg), 0.0)
+        assertEquals("Enter amounts like 500 or 1.5.", runCatching { toUnits("NaN", Measure.G) }.exceptionOrNull()?.message)
+    }
+
     @Test fun unansweredAllergensNeverReadAsFree() {
         assertTrue(allergenSummary(emptyMap(), "").startsWith("Not known: celery"))
         val none = allergenNames.associateWith { "does_not_contain" }

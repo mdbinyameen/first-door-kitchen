@@ -40,15 +40,15 @@ import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import kotlinx.coroutines.launch
 
-private fun pence(text: String): Int = try { BigDecimal(text.trim().removePrefix("£")).movePointRight(2).intValueExact() }
+internal fun pence(text: String): Int = try { BigDecimal(text.trim().removePrefix("£")).movePointRight(2).intValueExact() }
     catch (e: ArithmeticException) { throw ApiException("Enter prices like 8.50.") } catch (e: NumberFormatException) { throw ApiException("Enter prices like 8.50.") }
-private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString()
+internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString()
 
 @Composable fun SellerScreen(onOrder: (String) -> Unit) {
     var kitchen by remember { mutableStateOf<Kitchen?>(null) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
-    var form by rememberSaveable { mutableStateOf("") } // "settings", "documents", "dish:" or "dish:<id>"
+    var form by rememberSaveable { mutableStateOf("") } // "settings", "documents", "pantry", "dish:" or "dish:<id>"
     var message by rememberSaveable { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -67,6 +67,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
     when {
         form == "settings" -> return KitchenForm(kitchen, done)
         form == "documents" -> return DocumentsForm(done)
+        form == "pantry" -> return PantryScreen(done)
         form.startsWith("dish:") -> return DishForm(kitchen?.dishes?.find { it.id == form.removePrefix("dish:") }, done)
     }
     val k = kitchen ?: return Page {
@@ -120,6 +121,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
         }
         item {
             Button({ form = "dish:" }) { Text("Add a dish") }
+            OutlinedButton({ form = "pantry" }, Modifier.padding(top = 8.dp)) { Text("Stock and recipes") }
             if (k.status == "live") {
                 Heading("Last call")
                 Field("Orders close at 6pm today", message) { message = it }
