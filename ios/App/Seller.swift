@@ -240,7 +240,7 @@ struct KitchenForm: View {
                     Toggle(label, isOn: Binding(get: { accepts.contains(way) }, set: { if $0 { accepts.insert(way) } else { accepts.remove(way) } }))
                 }
                 if accepts != ["online"] { LabeledContent("Largest cash or card order") { money($inPersonLimit) } }
-            } header: { Text("How buyers can pay") } footer: { Text("You owe us the commission on cash and card orders. At £20 owed, buyers can only pay online until it's paid.") }
+            } header: { Text("How buyers can pay") } footer: { Text("You owe us the commission on cash and card orders. At £50 owed, buyers can only pay online until it's paid.") }
         }.onAppear(perform: fill)
     }
     private func money(_ value: Binding<Double>) -> some View { TextField("£", value: value, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
