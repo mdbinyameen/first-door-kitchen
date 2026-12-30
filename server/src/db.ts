@@ -86,6 +86,20 @@ const schema = `
   );
   CREATE TABLE IF NOT EXISTS drafts (userId TEXT NOT NULL REFERENCES users(id), createdAt BIGINT NOT NULL);
   CREATE INDEX IF NOT EXISTS draftsByUser ON drafts(userId, createdAt);
+  ALTER TABLE kitchens ADD COLUMN IF NOT EXISTS accepts TEXT NOT NULL DEFAULT '["online"]',
+    ADD COLUMN IF NOT EXISTS payInPersonUpToPence INTEGER NOT NULL DEFAULT 5000,
+    ADD COLUMN IF NOT EXISTS freeOrdersLeft INTEGER NOT NULL DEFAULT 50,
+    ADD COLUMN IF NOT EXISTS owedPence INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS payWith TEXT NOT NULL DEFAULT 'online',
+    ADD COLUMN IF NOT EXISTS pin TEXT NOT NULL DEFAULT lpad(floor(random() * 10000)::text, 4, '0'),
+    ADD COLUMN IF NOT EXISTS wrongPins INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS commissionPence INTEGER;
+  CREATE TABLE IF NOT EXISTS ledger (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kitchenId TEXT NOT NULL REFERENCES kitchens(id),
+    orderId TEXT REFERENCES orders(id), kind TEXT NOT NULL, pence INTEGER NOT NULL, createdAt BIGINT NOT NULL,
+    UNIQUE (orderId, kind)
+  );
+  CREATE INDEX IF NOT EXISTS ledgerByKitchen ON ledger(kitchenId, createdAt);
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {
@@ -117,7 +131,7 @@ export async function openDb(connectionString = process.env.DATABASE_URL ?? 'pos
       throw error
     } finally { client.release(broken) }
   }, () => pool.end())
-  // shortcut: this only adds missing tables. Use numbered migrations before the first change to a table that holds real data.
+  // shortcut: this only adds missing tables and columns. Use numbered migrations before the first change that alters or removes real data.
   await db.atomically(async tx => {
     await tx.run('SELECT pg_advisory_xact_lock(8420)') // two servers may start together
     await tx.run(schema)

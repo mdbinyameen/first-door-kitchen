@@ -38,6 +38,7 @@ const fails = async (action: string, input: unknown, token: string | undefined, 
   assert.match(r.body.error, pattern)
 }
 const account = async (name: string) => (await post('/auth/sign-up', { email: `${name}@example.com`, password: 'long-enough-1', name })).body.token as string
+const complete = async (orderId: string) => ok('update_order_status', { orderId, status: 'completed', pin: (await ok('get_order', { orderId }, buyer)).pin }, seller)
 const pay = (order: any) => fetch(order.paymentUrl, { method: 'POST' })
 
 const kitchen = { name: 'Test Kitchen', about: 'Home food', cuisine: 'Thai', address: '7 Secret Road', postcode: 'E17 7JN', openDays: [5, 6], openFrom: '11:00', openTo: '20:00', noticeHours: 24, offersDelivery: true, deliveryRadiusKm: 4, deliveryFeePence: 200, minimumOrderPence: 0 }
@@ -112,7 +113,7 @@ test("the seller's home address stays private until the order is accepted", asyn
   await fails('update_order_status', { orderId: placed.id, status: 'completed' }, seller, /Next step: ready/)
   await ok('update_order_status', { orderId: placed.id, status: 'ready' }, seller)
   await fails('update_order_status', { orderId: placed.id, status: 'out_for_delivery' }, seller, /Next step: completed/)
-  await ok('update_order_status', { orderId: placed.id, status: 'completed' }, seller)
+  await complete(placed.id)
   await ok('review_order', { orderId: placed.id, rating: 5 }, buyer)
   await fails('review_order', { orderId: placed.id, rating: 1 }, buyer, /already/)
 })
@@ -158,8 +159,65 @@ test('live location is only shared during delivery, and only with that buyer', a
   await ok('share_delivery_location', at, seller)
   assert.equal((await ok('get_order', { orderId: placed.id }, buyer)).courier.lat, 51.58)
   await fails('get_order', { orderId: placed.id }, staff, /not found/)
-  await ok('update_order_status', { orderId: placed.id, status: 'completed' }, seller)
+  await complete(placed.id)
   assert.equal((await ok('get_order', { orderId: placed.id }, buyer)).courier, null)
+})
+
+test('cash orders need the buyer to confirm, a PIN to finish, and commission after the free orders', async () => {
+  const cash = (extra = {}) => order({ dueAt: '2027-01-15T18:00:00Z', payWith: 'cash', ...extra })
+  const settings = { ...kitchen, accepts: ['online', 'cash'], payInPersonUpToPence: 2000 }
+  const mine = () => ok('get_my_kitchen', {}, seller)
+  const status = (orderId: string, status: string, pin?: string) => ({ orderId, status, pin })
+  const ready = async (extra = {}) => {
+    const placed = await ok('place_order', cash(extra), buyer)
+    await pay(placed)
+    await ok('respond_to_order', { orderId: placed.id, accept: true }, seller)
+    for (const s of ['cooking', 'ready']) await ok('update_order_status', status(placed.id, s), seller)
+    return placed.id as string
+  }
+  await fails('place_order', cash(), buyer, /takes: online/)
+  await ok('save_kitchen', settings, seller)
+  await fails('place_order', cash({ payWith: 'card' }), buyer, /takes: online, cash/)
+  await fails('place_order', cash({ items: [{ dishId, quantity: 3 }] }), buyer, /takes: online\./)
+
+  const placed = await ok('place_order', cash(), buyer)
+  assert.equal((await ok('list_kitchen_orders', {}, seller)).orders.some((o: any) => o.id === placed.id), false)
+  assert.match(await (await pay(placed)).text(), /Pay Test Kitchen £8\.00 in cash/)
+  await ok('respond_to_order', { orderId: placed.id, accept: false }, seller)
+  assert.equal((await ok('get_order', { orderId: placed.id }, buyer)).payment, 'not_taken')
+
+  const { freeOrdersLeft } = await mine()
+  const free = await ready()
+  const { pin } = await ok('get_order', { orderId: free }, buyer)
+  const wrong = pin === '0000' ? '1111' : '0000'
+  assert.equal((await ok('list_kitchen_orders', {}, seller)).orders.find((o: any) => o.id === free).pin, null)
+  await fails('update_order_status', status(free, 'completed'), seller, /Ask the buyer/)
+  for (let i = 0; i < 5; i++) await fails('update_order_status', status(free, 'completed', wrong), seller, /PIN is wrong/)
+  await fails('update_order_status', status(free, 'completed', pin), seller, /Too many/)
+  await fails('complete_order', { orderId: free }, seller, /does not allow/)
+  await ok('complete_order', { orderId: free }, staff)
+  assert.deepEqual([(await mine()).freeOrdersLeft, (await mine()).owedPence], [freeOrdersLeft - 1, 0])
+
+  await db.run('UPDATE kitchens SET freeOrdersLeft = 0 WHERE id = ?', kitchenId)
+  await complete(await ready())
+  assert.equal((await mine()).owedPence, 80)
+  const late = await ready()
+  await db.run('UPDATE kitchens SET owedPence = 1930 WHERE id = ?', kitchenId)
+  await complete(late)
+  assert.equal((await mine()).owedPence, 2010)
+  assert.deepEqual((await ok('get_kitchen', { kitchenId })).accepts, ['online'])
+  await fails('place_order', cash(), buyer, /takes: online\./)
+  assert.deepEqual((await db.all('SELECT pence FROM ledger WHERE kitchenId = ?', kitchenId)).map(r => r.pence), [80, 80])
+  await db.run('UPDATE kitchens SET owedPence = 160, freeOrdersLeft = 50 WHERE id = ?', kitchenId)
+
+  const online = await ok('place_order', cash({ payWith: 'online' }), buyer)
+  await pay(online)
+  await fails('cancel_accepted_order', { orderId: online.id, reason: 'Ill' }, seller, /is placed/)
+  await ok('respond_to_order', { orderId: online.id, accept: true }, seller)
+  await ok('cancel_accepted_order', { orderId: online.id, reason: 'Ill' }, seller)
+  assert.equal((await ok('get_order', { orderId: online.id }, buyer)).payment, 'refunded')
+  const [flag] = (await ok('list_kitchens_for_review', {}, staff)).unfinished
+  assert.deepEqual([flag.id, flag.unfinished >= 3], [kitchenId, true])
 })
 
 test('last call reaches followers, once a day', async () => {

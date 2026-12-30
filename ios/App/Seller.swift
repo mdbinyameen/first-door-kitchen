@@ -22,7 +22,7 @@ struct SellerView: View {
                 if let kitchen {
                     if kitchen.status != "live" { Section { StatusNote(status: kitchen.status ?? "") { sheet = .documents } } }
                     Section("Orders") {
-                        if orders.isEmpty { Text("Paid orders appear here.").foregroundStyle(.secondary) }
+                        if orders.isEmpty { Text("New orders appear here.").foregroundStyle(.secondary) }
                         ForEach(orders) { order in
                             NavigationLink { SellerOrderView(order: order) } label: {
                                 VStack(alignment: .leading) {
@@ -47,6 +47,11 @@ struct SellerView: View {
                         LabeledContent("Completed orders", value: "\(kitchen.orderCount ?? 0)")
                         LabeledContent("Sales", value: pounds(kitchen.salesPence ?? 0))
                         LabeledContent("Followers", value: "\(kitchen.followerCount ?? 0)")
+                        if let free = kitchen.freeOrdersLeft, free > 0 { LabeledContent("Orders left without commission", value: "\(free)") }
+                        if let owed = kitchen.owedPence, owed > 0 {
+                            LabeledContent("Commission you owe", value: pounds(owed))
+                            if owed >= kitchen.owedLimitPence ?? .max { Text("Cash and card orders are paused until this is paid. Online orders still work.") }
+                        }
                         if kitchen.status == "live" { Button("Send a last call") { calling = true } }
                         Button("Kitchen settings") { sheet = .settings }
                     }
@@ -105,6 +110,9 @@ struct SellerOrderView: View {
     @Environment(Session.self) private var session
     @State var order: Order
     @State private var allergyConfirmed = false
+    @State private var pin = ""
+    @State private var cancelling = false
+    @State private var reason = ""
     @State private var problem: String?
 
     var body: some View {
@@ -114,21 +122,33 @@ struct SellerOrderView: View {
                 LabeledContent("For", value: order.buyerName ?? "")
                 LabeledContent(order.fulfilment == "pickup" ? "Pickup" : "Delivery") { Text(order.due, format: .dateTime.weekday().day().month().hour().minute()) }
                 if let address = order.deliveryAddress { Text(address).textSelection(.enabled) }
+                if let how = order.paidInPerson { Text(order.payment == "due" ? "Collect \(pounds(order.totalPence)) \(how)" : "Paid \(how)").bold() } else if order.payment == "paid" { Text("Paid online") }
             }
             OrderItems(order: order)
             if order.status == "placed" {
                 Section {
                     if let allergy = order.allergyNote { Toggle("I can safely make this for someone with: \(allergy)", isOn: $allergyConfirmed) }
                     ActionButton(title: "Accept order", problem: $problem) { try await answer(true) }.disabled(order.allergyNote != nil && !allergyConfirmed)
-                    ActionButton(title: "Decline and refund", role: .destructive, problem: $problem) { try await answer(false) }
+                    ActionButton(title: order.payment == "paid" ? "Decline and refund" : "Decline", role: .destructive, problem: $problem) { try await answer(false) }
                 }
             } else if let next = order.nextStatus {
                 Section {
-                    ActionButton(title: next.label, problem: $problem) { order = try await session.call("update_order_status", ["orderId": order.id, "status": next.value]) }
+                    if next.value == "completed" { TextField("Buyer's 4-digit PIN", text: $pin).keyboardType(.numberPad) }
+                    ActionButton(title: next.label, problem: $problem) {
+                        var input = ["orderId": order.id, "status": next.value]
+                        if next.value == "completed" { input["pin"] = pin.trimmingCharacters(in: .whitespaces) }
+                        order = try await session.call("update_order_status", input)
+                    }.disabled(next.value == "completed" && pin.isEmpty)
+                    Button("Cancel this order", role: .destructive) { cancelling = true }
                 } footer: { if order.status == "out_for_delivery" { Text("The buyer can see your location until you mark this as delivered or leave this screen.") } }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Cancel this order?", isPresented: $cancelling) {
+            TextField("Reason for the buyer", text: $reason)
+            Button("Cancel order", role: .destructive) { Task { do { order = try await session.call("cancel_accepted_order", ["orderId": order.id, "reason": reason]) } catch { problem = error.localizedDescription } } }
+            Button("Keep order", role: .cancel) {}
+        } message: { Text(order.payment == "paid" ? "The buyer gets a full refund. This can't be undone." : "This can't be undone.") }
         .task(id: order.status) { if order.status == "out_for_delivery" { await shareLocation() } }
         .failure($problem)
     }
@@ -189,9 +209,11 @@ struct KitchenForm: View {
     @State private var radius = 3.0
     @State private var fee = 2.5
     @State private var minimum = 0.0
+    @State private var accepts: Set<String> = ["online"]
+    @State private var inPersonLimit = 50.0
 
     var body: some View {
-        FormSheet(title: "Kitchen settings", save: "Save kitchen", work: save) {
+        FormSheet(title: "Kitchen settings", save: "Save kitchen", ready: !accepts.isEmpty, work: save) {
             PhotoField(title: "Kitchen picture", current: kitchen?.photoUrl, jpeg: $photo)
             Section { TextField("Kitchen name", text: $name); TextField("Type of food", text: $cuisine); TextField("About your cooking", text: $about, axis: .vertical) }
             Section { TextField("Address", text: $address); TextField("Postcode", text: $postcode).textInputAutocapitalization(.characters) } footer: {
@@ -213,6 +235,12 @@ struct KitchenForm: View {
                     LabeledContent("Delivery fee") { money($fee) }
                 }
             }
+            Section {
+                ForEach([("online", "Online in the app"), ("card", "Card, on your own machine"), ("cash", "Cash")], id: \.0) { way, label in
+                    Toggle(label, isOn: Binding(get: { accepts.contains(way) }, set: { if $0 { accepts.insert(way) } else { accepts.remove(way) } }))
+                }
+                if accepts != ["online"] { LabeledContent("Largest cash or card order") { money($inPersonLimit) } }
+            } header: { Text("How buyers can pay") } footer: { Text("You owe us the commission on cash and card orders. At £20 owed, buyers can only pay online until it's paid.") }
         }.onAppear(perform: fill)
     }
     private func money(_ value: Binding<Double>) -> some View { TextField("£", value: value, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
@@ -220,12 +248,13 @@ struct KitchenForm: View {
         guard let k = kitchen, name.isEmpty else { return }
         name = k.name; about = k.about; cuisine = k.cuisine; address = k.address ?? ""; postcode = k.postcode ?? ""; days = Set(k.openDays)
         from = k.openFrom; to = k.openTo; notice = k.noticeHours; delivers = k.offersDelivery; radius = max(1, k.deliveryRadiusKm)
-        fee = Double(k.deliveryFeePence) / 100; minimum = Double(k.minimumOrderPence) / 100
+        fee = Double(k.deliveryFeePence) / 100; minimum = Double(k.minimumOrderPence) / 100; accepts = Set(k.accepts); inPersonLimit = Double(k.payInPersonUpToPence) / 100
     }
     private func save() async throws {
         var input: [String: Any] = [
             "name": name, "about": about, "cuisine": cuisine, "address": address, "postcode": postcode, "openDays": Array(days), "openFrom": from, "openTo": to,
             "noticeHours": notice, "offersDelivery": delivers, "deliveryRadiusKm": delivers ? radius : 0, "deliveryFeePence": delivers ? pence(fee) : 0, "minimumOrderPence": pence(minimum),
+            "accepts": Array(accepts), "payInPersonUpToPence": pence(inPersonLimit),
         ]
         if let photo { input["photo"] = photo.base64EncodedString() }
         try await session.run("save_kitchen", input)

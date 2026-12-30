@@ -52,22 +52,24 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var approximateLocation: Point, distanceKm: Double?
     var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
     var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
+    var accepts: [String], payInPersonUpToPence: Int
     var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool
     var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
     // Only sent to the kitchen's owner.
-    var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?
+    var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?, freeOrdersLeft: Int?, owedPence: Int?, owedLimitPence: Int?
 }
 
 nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     struct Item: Codable, Hashable, Sendable { var dishId: String, name: String, quantity: Int, pricePence: Int, allergens: [String: String], allergenDetail: String }
     struct Pickup: Codable, Hashable, Sendable { var address: String, lat: Double, lng: Double }
     struct Courier: Codable, Hashable, Sendable { var lat: Double, lng: Double, updatedAt: String }
-    var id: String, kitchenId: String, kitchenName: String, status: String, payment: String, fulfilment: String, dueAt: String
+    var id: String, kitchenId: String, kitchenName: String, status: String, payment: String, payWith: String, pin: String?, fulfilment: String, dueAt: String
     var items: [Item], subtotalPence: Int, deliveryFeePence: Int, totalPence: Int
     var note: String?, allergyNote: String?, reason: String?, paymentUrl: String?, pickup: Pickup?, courier: Courier?
     var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?
 
     var due: Date { (try? Date(dueAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? .distantPast }
+    var paidInPerson: String? { ["cash": "in cash", "card": "by card"][payWith] }
     var isOpen: Bool { !["completed", "rejected", "cancelled"].contains(status) }
     /// How far along the order is, 0 to 1.
     var progress: Double {
@@ -75,7 +77,7 @@ nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     }
     var statusText: String {
         switch status {
-        case "awaiting_payment": "Waiting for payment"
+        case "awaiting_payment": payWith == "online" ? "Waiting for payment" : "Waiting for you to confirm"
         case "placed": "Waiting for the kitchen"
         case "accepted": "Accepted"
         case "cooking": "Cooking"

@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -24,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -37,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -201,7 +206,11 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var postcode by rememberSaveable { mutableStateOf(Session.postcode) }
     var allergy by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
+    var chosenWay by rememberSaveable { mutableStateOf("online") }
     val chosen = k.dishes.filter { it.id in basket }
+    val total = chosen.sumOf { it.pricePence * basket.getValue(it.id) } + if (delivery) k.deliveryFeePence else 0
+    val ways = k.accepts.filter { it == "online" || total <= k.payInPersonUpToPence }
+    val payWith = if (chosenWay in ways) chosenWay else ways.firstOrNull()
     Page {
         item {
             TextButton(onBack) { Text("Back to menu") }
@@ -217,12 +226,21 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Field("Any allergies?", allergy, lines = 2) { allergy = it }
             Quiet("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.")
             Field("Note", note, lines = 2) { note = it }
-            Line("Total", pounds(chosen.sumOf { it.pricePence * basket.getValue(it.id) } + if (delivery) k.deliveryFeePence else 0))
-            Act("Continue to payment") {
+            Heading("Pay")
+            Column(Modifier.selectableGroup()) {
+                ways.forEach { way ->
+                    Row(Modifier.fillMaxWidth().selectable(way == payWith, role = Role.RadioButton) { chosenWay = way }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(way == payWith, null); Text(when (way) { "online" -> "Online now"; "cash" -> "In cash to the seller"; else -> "By card to the seller" }, Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+            Line("Total", pounds(total))
+            if (payWith == null) Text("This kitchen can't take this order right now.")
+            Act(if (payWith == "online") "Continue to payment" else "Continue", enabled = payWith != null) {
                 val at = try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())) } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
                 val order = Session.call<Order>(
                     "place_order", "kitchenId" to k.id, "items" to chosen.map { mapOf("dishId" to it.id, "quantity" to basket[it.id]) },
-                    "fulfilment" to if (delivery) "delivery" else "pickup", "dueAt" to at.atZone(ukTime).toInstant(),
+                    "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at.atZone(ukTime).toInstant(),
                     "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
                     "allergyNote" to allergy.ifBlank { null }, "note" to note.ifBlank { null },
                 )
@@ -271,7 +289,11 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             if (o.progress > 0) LinearProgressIndicator({ o.progress }, Modifier.fillMaxWidth().padding(vertical = 16.dp).clearAndSetSemantics {})
             o.reason?.let { Text("From the kitchen: $it") }
             if (o.payment == "refunded") Text("Your payment is being refunded.")
-            if (o.paymentUrl != null) Button({ context.pay(o) }, Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("Pay ${pounds(o.totalPence)}") }
+            if (o.paymentUrl != null) Button({ context.pay(o) }, Modifier.fillMaxWidth().padding(top = 16.dp)) { Text(if (o.payWith == "online") "Pay ${pounds(o.totalPence)}" else "Confirm order") }
+            o.pin?.let {
+                Heading("Your PIN"); Text(it, style = MaterialTheme.typography.headlineLarge)
+                Text("Give this to the seller when you have your food." + (o.paidInPerson?.let { how -> " Pay them ${pounds(o.totalPence)} $how." } ?: ""))
+            }
             o.courier?.let { Button({ context.showMap(it.lat, it.lng, "Your delivery") }, Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("See your delivery on the map") } }
             o.pickup?.let {
                 Heading("Collect from"); Text(it.address)

@@ -128,13 +128,14 @@ abstract class BaseKitchenFunctionService : AppFunctionService() {
      * Moves an accepted order to its next step: cooking, ready, on its way, then completed.
      *
      * @param orderId The order ID from listKitchenOrders.
+     * @param pin The 4-digit PIN the buyer gave the seller at handover. Only needed to complete an order. Never guess it.
      * @return The updated order.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun moveOrderForward(orderId: String): OrderSummary = ask {
+    suspend fun moveOrderForward(orderId: String, pin: String?): OrderSummary = ask {
         val order = Session.call<OrderList>("list_kitchen_orders").orders.find { it.id == orderId }
         val next = order?.nextStatus ?: throw AppFunctionInvalidArgumentException("This order has no next step.")
-        Session.call<Order>("update_order_status", "orderId" to orderId, "status" to next.first).summary()
+        Session.call<Order>("update_order_status", "orderId" to orderId, "status" to next.first, "pin" to pin).summary()
     }
 
     /**
