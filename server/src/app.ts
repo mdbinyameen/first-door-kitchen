@@ -197,7 +197,9 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       const order = orderForPayment(context(), payToken)
       const items = order.items.map((i: any) => {
         const listed = (answer: string) => Object.keys(i.allergens).filter(a => i.allergens[a] === answer).join(', ')
-        return `<li>${i.quantity} × ${escape(i.name)}, £${(i.quantity * i.pricePence / 100).toFixed(2)}<br>Contains: ${listed('contains') || 'none of the 14 listed by the seller'}. May contain: ${listed('may_contain') || 'none listed'}. ${escape(i.allergenDetail)}</li>`
+        const allergens = [listed('contains') && `Contains ${listed('contains')}.`, listed('may_contain') && `May contain ${listed('may_contain')}.`].filter(Boolean).join(' ')
+          || 'Seller lists none of the 14 allergens.'
+        return `<li>${i.quantity} × ${escape(i.name)}, £${(i.quantity * i.pricePence / 100).toFixed(2)}<br>${allergens} ${escape(i.allergenDetail)}</li>`
       }).join('')
       const when = new Date(order.dueAt).toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'full', timeStyle: 'short' })
       return send(res, problem ? 409 : 200, page(order.payment === 'paid' ? 'Payment received' : `Pay ${order.kitchenName}`, `

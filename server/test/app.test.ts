@@ -108,6 +108,9 @@ test('notice, opening hours, distance and portions are enforced', async () => {
 
 test('unpaid orders never reach the kitchen, and an allergy note must be confirmed', async () => {
   const placed = await ok('place_order', order({ allergyNote: 'Severe peanut allergy' }), buyer)
+  const page = await (await fetch(placed.paymentUrl)).text()
+  assert.match(page, /Contains fish\./)
+  assert.doesNotMatch(page, /none of the 14/)
   assert.equal((await ok('list_kitchen_orders', {}, seller)).orders.length, 0)
   await fails('respond_to_order', { orderId: placed.id, accept: true }, seller, /not found/)
   assert.equal((await pay(placed)).status, 200)
