@@ -1,12 +1,22 @@
 import { createApp } from './app.ts'
+import { runBilling } from './billing.ts'
 import { openDb } from './db.ts'
 import { seedDemo } from './demo.ts'
+import { stripePayments } from './stripe.ts'
 
 const port = Number(process.env.PORT ?? 8420)
 const baseUrl = (process.env.FDK_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, '')
-// Payments are a test page that takes no money, so a public launch has to wait for real ones.
-if (process.env.NODE_ENV === 'production') throw new Error('Real payments are not connected yet. Do not run this in production.')
+const { STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET } = process.env
+if (STRIPE_SECRET_KEY && !(STRIPE_WEBHOOK_SECRET && STRIPE_CONNECT_WEBHOOK_SECRET)) throw new Error('Set STRIPE_WEBHOOK_SECRET and STRIPE_CONNECT_WEBHOOK_SECRET, or paid orders would never reach the kitchen.')
+// Without Stripe the payment page takes no money, so a public launch must have it.
+if (process.env.NODE_ENV === 'production' && !STRIPE_SECRET_KEY) throw new Error('Set STRIPE_SECRET_KEY. Do not run test payments in production.')
+const payments = STRIPE_SECRET_KEY ? stripePayments(STRIPE_SECRET_KEY, [STRIPE_WEBHOOK_SECRET!, STRIPE_CONNECT_WEBHOOK_SECRET!]) : undefined
 
 const db = await openDb()
 if (process.env.FDK_DEMO) await seedDemo(db, baseUrl)
-createApp({ db, baseUrl }).listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`First Door Kitchen: ${baseUrl}`))
+const server = createApp({ db, baseUrl, payments })
+if (payments) {
+  const bill = async () => { await runBilling(server.context()); setTimeout(bill, 60_000) }
+  void bill()
+}
+server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`First Door Kitchen: ${baseUrl}`))

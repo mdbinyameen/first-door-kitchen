@@ -11,3 +11,4 @@ DerivedData/
 ios/*.xcodeproj/
 .kotlin/
 ios/App/Info.plist
+.env

@@ -57,7 +57,15 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
     // Only sent to the kitchen's owner.
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?, freeOrdersLeft: Int?, owedPence: Int?, owedLimitPence: Int?
+    var testMode: Bool?, onlinePaymentsReady: Bool?, commissionCardSaved: Bool?, commissionOverdue: Bool?, invoices: [Invoice]?
 }
+
+nonisolated struct Invoice: Codable, Hashable, Sendable {
+    var month: String, pence: Int, status: String, chargeAt: Double
+    var monthName: String { Int(month.suffix(2)).map { Calendar(identifier: .gregorian).standaloneMonthSymbols[$0 - 1] } ?? month }
+    var chargeDate: Date { Date(timeIntervalSince1970: chargeAt / 1000) }
+}
+nonisolated struct Link: Codable, Sendable { var url: URL }
 
 nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     struct Item: Codable, Hashable, Sendable { var dishId: String, name: String, quantity: Int, pricePence: Int, allergens: [String: String], allergenDetail: String }

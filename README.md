@@ -60,6 +60,21 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 
 Deleted accounts leave the backups within 35 days. After a restore, delete again any account closed since that backup. `server/backup/test.sh` runs a full backup and restore locally, and CI runs it on every change.
 
+## Payments
+
+Each seller has their own Stripe account and is the merchant. Stripe takes its fee from the seller, sends us our commission, and pays the rest to the seller. Card numbers and bank details are only typed on Stripe's pages.
+
+1. Create a Stripe account, stay in test mode, and turn on Connect with accounts that pay their own fees.
+2. In Webhooks, add `https://<your address>/stripe/webhook` twice:
+   - **Your account**: `checkout.session.completed` and `payment_intent.succeeded`
+   - **Connected accounts**: `checkout.session.completed`
+3. Set these on the server. Locally, put them in `server/.env`, which git ignores. Never commit them.
+   - `STRIPE_SECRET_KEY`
+   - `STRIPE_WEBHOOK_SECRET`, from the first webhook
+   - `STRIPE_CONNECT_WEBHOOK_SECRET`, from the second
+
+The server checks every minute for refunds, invoices and charges to send. A refund that fails is tried again each hour and shown to staff in `list_kitchens_for_review`.
+
 ## From issue to Google Play
 
 1. Open an issue with the Feature or Bug form.
@@ -93,8 +108,9 @@ gh variable set FDK_API_URL --body https://your-server
 ## Before real customers
 
 - Set up hosting and backups as described above.
-- Commission is 10% of the food price, set in `server/src/actions.ts`. Each kitchen's first 50 completed orders are free. **There is no way yet to pay owed commission.**
-- Payments are a test page and take no money. The server refuses to start with `NODE_ENV=production` until Stripe is connected.
+- Commission is 10% of the food price, set in `server/src/actions.ts`. Each kitchen's first 50 completed orders are free. Commission on online orders is taken by Stripe at payment. Commission on cash and in-person card orders is invoiced on the 1st and charged to the seller's saved card 3 days later.
+- Without Stripe keys, payments are a test page and take no money, and the server refuses to start with `NODE_ENV=production`. See [Payments](#payments). They have been tested against a stand-in, not a real Stripe account yet.
+- Ask an accountant whether the monthly commission invoice needs VAT and your company details. The app only shows the amount.
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
 - Sellers type document references. They can't upload the documents, and staff check them by hand.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.

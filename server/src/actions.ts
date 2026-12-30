@@ -2,6 +2,7 @@ import { randomUUID, randomBytes, randomInt } from 'node:crypto'
 import * as z from 'zod/v4'
 import type { Draft } from './ai.ts'
 import type { Db, Row } from './db.ts'
+import type { Payments } from './stripe.ts'
 import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
 
 // Every feature is one action here. The app API, the MCP tools, the CLI and openapi.json are all generated from this list.
@@ -15,6 +16,8 @@ export type Context = {
   now: () => Date
   findPostcode: (postcode: string) => Promise<{ lat: number; lng: number }>
   writeDraft: (from: { photo?: Buffer; notes?: string }) => Promise<Draft>
+  /** Missing means test mode: orders are confirmed without taking money. */
+  payments?: Payments
 }
 export class ActionError extends Error {
   status: number
@@ -33,7 +36,7 @@ export type Action = {
 
 export const actions: Action[] = []
 
-function action<S extends z.ZodRawShape>(
+export function action<S extends z.ZodRawShape>(
   name: string, scope: Scope, readOnly: boolean, description: string, shape: S,
   run: (input: z.output<z.ZodObject<S>>, context: Signed) => unknown,
 ) {
@@ -68,8 +71,9 @@ const commissionRate = 0.1
 /** At this much owed commission, a kitchen can only take online payments. */
 const owedLimitPence = 5000
 /** What a buyer can use now. */
-const accepted = (k: Row) => (JSON.parse(k.accepts) as PayWith[]).filter(way => way === 'online' || k.owedPence < owedLimitPence)
-const pounds = (pence: number) => `£${(pence / 100).toFixed(2)}`
+const accepted = (c: Context, k: Row) => (JSON.parse(k.accepts) as PayWith[]).filter(way => way === 'online' ? !c.payments || k.stripeReady
+  : k.owedPence < owedLimitPence && !k.overdue && (!c.payments || k.cardId))
+export const pounds = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
 export const diets = ['vegetarian', 'vegan', 'halal'] as const
 const photo = z.string().max(2_000_000).describe('A JPEG photo as base64, up to 1.5 MB. Location and other hidden details are removed. Leave out to keep the current photo.')
@@ -90,19 +94,19 @@ export async function runAction(name: string, input: unknown, context: Context) 
   return found.run(parsed.data, context)
 }
 
-async function insert(db: Db, table: string, row: Row) {
+export async function insert(db: Db, table: string, row: Row) {
   const keys = Object.keys(row)
   await db.run(`INSERT INTO ${table} (${keys}) VALUES (${keys.map(() => '?')})`, ...Object.values(row))
 }
-async function update(db: Db, table: string, rowId: string, row: Row) {
+export async function update(db: Db, table: string, rowId: string, row: Row) {
   await db.run(`UPDATE ${table} SET ${Object.keys(row).map(k => `${k} = ?`)} WHERE id = ?`, ...Object.values(row), rowId)
 }
 /** Name the inner context `c` too, so nothing inside can reach the database outside the transaction. */
-const atomically = <C extends Context, T>(c: C, work: (c: C) => Promise<T>) => c.db.atomically(db => work({ ...c, db }))
+export const atomically = <C extends Context, T>(c: C, work: (c: C) => Promise<T>) => c.db.atomically(db => work({ ...c, db }))
 /** Holds a row until the transaction ends, so two requests or servers cannot act on it at once. */
-const hold = 'FOR NO KEY UPDATE'
+export const hold = 'FOR NO KEY UPDATE'
 
-const notify = (c: Context, userId: string, title: string, body: string, link: { orderId?: string; kitchenId?: string }) =>
+export const notify = (c: Context, userId: string, title: string, body: string, link: { orderId?: string; kitchenId?: string }) =>
   insert(c.db, 'notifications', {
     id: randomUUID(), userId, title, body,
     orderId: link.orderId ?? null, kitchenId: link.kitchenId ?? null, createdAt: c.now().getTime(),
@@ -163,7 +167,7 @@ function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
     openDays: JSON.parse(k.openDays), openFrom: k.openFrom, openTo: k.openTo, noticeHours: k.noticeHours,
     offersDelivery: !!k.offersDelivery, deliveryRadiusKm: k.deliveryRadiusKm,
     deliveryFeePence: k.deliveryFeePence, minimumOrderPence: k.minimumOrderPence,
-    accepts: accepted(k), payInPersonUpToPence: k.payInPersonUpToPence,
+    accepts: accepted(c, k), payInPersonUpToPence: k.payInPersonUpToPence,
     documentsProvided: !!k.registrationRef, rating: k.rating as number | null, reviewCount: k.reviewCount as number, following: k.following as boolean,
   }
 }
@@ -197,7 +201,7 @@ async function buyerOrder(c: Signed, orderId: string, lock?: typeof hold) {
   if (!order) throw new ActionError('Order not found.', 404)
   return order
 }
-async function myKitchen(c: Signed, lock?: typeof hold) {
+export async function myKitchen(c: Signed, lock?: typeof hold) {
   const kitchen = await c.db.get(`SELECT * FROM kitchens WHERE ownerId = ? ${lock ?? ''}`, c.user.id)
   if (!kitchen) throw new ActionError('You have no kitchen yet. Create one with save_kitchen.', 404)
   return kitchen
@@ -207,7 +211,7 @@ async function kitchenOrder(c: Signed, orderId: string, lock?: typeof hold) {
   if (!order) throw new ActionError('Order not found.', 404)
   return order
 }
-async function liveKitchen(c: Context, kitchenId: string, lock?: typeof hold) {
+export async function liveKitchen(c: Context, kitchenId: string, lock?: typeof hold) {
   const kitchen = await c.db.get(`${kitchenRows} WHERE k.id = ? AND k.status = 'live' AND k.documentsExpire >= ? ${lock ? `${lock} OF k` : ''}`,
     c.user?.id ?? null, kitchenId, londonTime(c.now()).day)
   if (!kitchen) throw new ActionError('Kitchen not found or not taking orders.', 404)
@@ -318,7 +322,7 @@ action('place_order', 'order', false,
       for (const item of input.items) wanted.set(item.dishId, (wanted.get(item.dishId) ?? 0) + item.quantity)
       const reserved = (await c.db.all(
         `SELECT items FROM orders WHERE kitchenId = ? AND dueDay = ? AND status NOT IN ('rejected', 'cancelled')
-         AND (status != 'awaiting_payment' OR createdAt > ?)`, k.id, local.day, c.now().getTime() - payWithinMs,
+         AND (status != 'awaiting_payment' OR payBy > ?)`, k.id, local.day, c.now().getTime(),
       )).flatMap(o => JSON.parse(o.items) as Row[])
       const menu = await c.db.all('SELECT * FROM dishes WHERE id = ANY(?) AND kitchenId = ? AND active = 1', [...wanted.keys()], k.id)
       const items = [...wanted].map(([dishId, quantity]) => {
@@ -333,7 +337,7 @@ action('place_order', 'order', false,
       if (subtotalPence < k.minimumOrderPence) throw new ActionError(`Minimum order is ${pounds(k.minimumOrderPence)}.`)
       const deliveryFeePence = address ? k.deliveryFeePence : 0
       const totalPence = subtotalPence + deliveryFeePence
-      const ways = accepted(k).filter(way => way === 'online' || totalPence <= k.payInPersonUpToPence)
+      const ways = accepted(c, k).filter(way => way === 'online' || totalPence <= k.payInPersonUpToPence)
       if (!ways.includes(input.payWith)) {
         throw new ActionError(ways.length ? `For this order, ${k.name} takes: ${ways.map(way => paymentNames[way]).join(', ')}.` : `${k.name} can't take this order right now.`)
       }
@@ -341,27 +345,28 @@ action('place_order', 'order', false,
         id: randomUUID(), buyerId: c.user.id, kitchenId: k.id, status: 'awaiting_payment', payment: 'unpaid',
         payToken: randomBytes(32).toString('base64url'), fulfilment: input.fulfilment, dueAt: due.toISOString(), dueDay: local.day,
         deliveryAddress: address, note: input.note ?? null, allergyNote: input.allergyNote ?? null, items: JSON.stringify(items),
-        subtotalPence, deliveryFeePence, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(),
+        subtotalPence, deliveryFeePence, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(), payBy: c.now().getTime() + 30 * 60_000,
       }
       await insert(c.db, 'orders', order)
       return orderView(c, await buyerOrder(c, order.id), 'buyer')
     })
   })
 
-const payWithinMs = 30 * 60_000
-
 /** Not an action: only the payment page may call this, so an assistant cannot mark its own order as paid. */
 export const payOrder = (c: Context, payToken: string) => atomically(c, async c => {
   const order = await c.db.get(`SELECT * FROM orders WHERE payToken = ? ${hold}`, payToken)
   if (!order) throw new ActionError('Payment link not found.', 404)
   if (order.payment !== 'unpaid') return
-  if (order.status !== 'awaiting_payment' || order.createdAt <= c.now().getTime() - payWithinMs) {
+  if (order.status !== 'awaiting_payment' || order.payBy <= c.now().getTime()) {
     throw new ActionError('This payment link has expired. Place the order again.', 410)
   }
-  const kitchen = await liveKitchen(c, order.kitchenId)
-  await update(c.db, 'orders', order.id, { status: 'placed', payment: order.payWith === 'online' ? 'paid' : 'due' })
-  await notify(c, kitchen.ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${order.dueDay}. Accept or decline it.`, { orderId: order.id })
+  if (order.payWith === 'online' && c.payments) throw new ActionError('Pay for this order first.')
+  await orderPlaced(c, order, (await liveKitchen(c, order.kitchenId)).ownerId)
 })
+export async function orderPlaced(c: Context, order: Row, ownerId: string) {
+  await update(c.db, 'orders', order.id, { status: 'placed', payment: order.payWith === 'online' ? 'paid' : 'due' })
+  await notify(c, ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${order.dueDay}. Accept or decline it.`, { orderId: order.id })
+}
 export async function orderForPayment(c: Context, payToken: string) {
   const order = await c.db.get(`${orderRows} WHERE o.payToken = ?`, payToken)
   if (!order) throw new ActionError('Payment link not found.', 404)
@@ -369,7 +374,10 @@ export async function orderForPayment(c: Context, payToken: string) {
 }
 
 /** What happens to the money when an order ends without the food. */
-const undone = (order: Row) => ({ paid: 'refunded', due: 'not_taken' }[order.payment as string] ?? order.payment)
+const undone = (c: Context, order: Row) => ({
+  payment: { paid: 'refunded', due: 'not_taken' }[order.payment as string] ?? order.payment,
+  ...(order.paymentId && { refundAt: c.now().getTime() }),
+})
 
 action('list_my_orders', 'order', true, "List the signed-in buyer's orders, newest first, with live status.", {},
   async (_, c) => ({ orders: (await c.db.all(`${orderRows} WHERE o.buyerId = ? ORDER BY o.createdAt DESC LIMIT 100`, c.user.id)).map(o => orderView(c, o, 'buyer')) }))
@@ -381,7 +389,7 @@ action('cancel_order', 'order', false, 'Cancel an order before the kitchen accep
   { orderId: id }, (input, c) => atomically(c, async c => {
     const order = await buyerOrder(c, input.orderId, hold)
     if (!['awaiting_payment', 'placed'].includes(order.status)) throw new ActionError('The kitchen has already accepted this order, so it cannot be cancelled here.')
-    await update(c.db, 'orders', order.id, { status: 'cancelled', payment: undone(order) })
+    await update(c.db, 'orders', order.id, { status: 'cancelled', ...undone(c, order) })
     if (order.status === 'placed') {
       await notify(c, (await c.db.get('SELECT ownerId FROM kitchens WHERE id = ?', order.kitchenId))!.ownerId, 'Order cancelled', `The order for ${order.dueDay} was cancelled.`, { orderId: order.id })
     }
@@ -421,6 +429,8 @@ action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status,
     return {
       ...kitchenView(c, k), status: k.status, address: k.address, postcode: k.postcode,
       accepts: JSON.parse(k.accepts) as PayWith[], owedPence: k.owedPence, owedLimitPence, freeOrdersLeft: k.freeOrdersLeft,
+      testMode: !c.payments, onlinePaymentsReady: !!k.stripeReady, commissionCardSaved: !!k.cardId, commissionOverdue: !!k.overdue,
+      invoices: await c.db.all("SELECT month, pence, status, chargeAt FROM invoices WHERE kitchenId = ? AND status != 'replaced' ORDER BY month DESC LIMIT 12", k.id),
       documentsExpire: k.documentsExpire, orderCount: totals.orderCount, salesPence: totals.salesPence,
       followerCount: (await c.db.get('SELECT COUNT(*) count FROM follows WHERE kitchenId = ?', k.id))!.count,
       dishes: (await c.db.all('SELECT * FROM dishes WHERE kitchenId = ? ORDER BY seq', k.id)).map(dishView(c)),
@@ -466,6 +476,7 @@ action('submit_kitchen_documents', 'kitchen', false,
     const k = await myKitchen(c, hold)
     if (k.status === 'suspended') throw new ActionError('This kitchen is suspended. Contact support.', 403)
     if (documents.documentsExpire <= londonTime(c.now()).day) throw new ActionError('These documents have expired.')
+    if (!accepted(c, k).length) throw new ActionError('Set up online payments, or save a card and accept cash, before going live.')
     await update(c.db, 'kitchens', k.id, { ...documents, status: 'pending' })
     return { status: 'pending' }
   }))
@@ -555,7 +566,7 @@ action('respond_to_order', 'kitchen', false,
       throw new ActionError(`The buyer has an allergy: "${order.allergyNote}". Confirm you can meet it, or decline.`)
     }
     await update(c.db, 'orders', order.id, input.accept ? { status: 'accepted' }
-      : { status: 'rejected', payment: undone(order), reason: input.reason ?? null })
+      : { status: 'rejected', ...undone(c, order), reason: input.reason ?? null })
     await notify(c, order.buyerId, input.accept ? 'Order accepted' : 'Order declined',
       input.accept ? `Your order for ${order.dueDay} is confirmed.` : `The kitchen could not take this order.${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
     return orderView(c, await kitchenOrder(c, order.id), 'seller')
@@ -566,13 +577,20 @@ const nextStatus: Record<string, string[]> = {
 }
 const finished = { courierLat: null, courierLng: null, courierAt: null }
 
+/** Free orders already promised to buyers who are paying or have paid online are set aside. The caller holds the kitchen. */
+export async function commissionFor(c: Context, k: Row, order: Row) {
+  const { promised } = (await c.db.get(`SELECT COUNT(*) promised FROM orders WHERE kitchenId = ? AND commissionPence = 0 AND id != ?
+    AND (status IN ('placed', 'accepted', 'cooking', 'ready', 'out_for_delivery') OR (status = 'awaiting_payment' AND payBy > ?))`, k.id, order.id, c.now().getTime()))!
+  return k.freeOrdersLeft > promised ? 0 : Math.round(order.subtotalPence * commissionRate)
+}
+
 /** Every completed order ends here once. The caller holds the kitchen, then the order. */
 async function complete(c: Context, k: Row, order: Row) {
-  const free = k.freeOrdersLeft > 0
-  const commissionPence = free ? 0 : Math.round(order.subtotalPence * commissionRate)
+  // Online commission was fixed when the buyer paid.
+  const commissionPence = order.commissionPence ?? await commissionFor(c, k, order)
   await update(c.db, 'orders', order.id, { status: 'completed', payment: 'paid', commissionPence, ...finished })
-  if (free) await update(c.db, 'kitchens', k.id, { freeOrdersLeft: k.freeOrdersLeft - 1 })
-  // Online commission is kept back from the payout, so only money the seller took in person is owed.
+  if (!commissionPence) await update(c.db, 'kitchens', k.id, { freeOrdersLeft: Math.max(0, k.freeOrdersLeft - 1) })
+  // Stripe already sent us online commission, so only money the seller took in person is owed.
   else if (order.payWith !== 'online') await owe(c, k, order.id, 'commission', commissionPence)
   await notify(c, order.buyerId, 'Order update', 'Enjoy your meal. You can leave a review.', { orderId: order.id })
 }
@@ -619,7 +637,7 @@ action('cancel_accepted_order', 'kitchen', false, 'Cancel an order the kitchen a
   { orderId: id, reason: text(300).describe('Shown to the buyer') }, (input, c) => atomically(c, async c => {
     const order = await kitchenOrder(c, input.orderId, hold)
     if (!nextStatus[order.status]) throw new ActionError(`This order is ${order.status}, so it cannot be cancelled.`)
-    await update(c.db, 'orders', order.id, { status: 'cancelled', payment: undone(order), reason: input.reason, ...finished })
+    await update(c.db, 'orders', order.id, { status: 'cancelled', ...undone(c, order), reason: input.reason, ...finished })
     await notify(c, order.buyerId, 'Order cancelled', `${order.kitchenName} cancelled your order for ${order.dueDay}: ${input.reason}${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
     return orderView(c, await kitchenOrder(c, order.id), 'seller')
   }))
@@ -653,6 +671,7 @@ action('list_kitchens_for_review', 'admin', true, 'Staff: list kitchens waiting 
       FROM orders WHERE createdAt > ? AND payment != 'unpaid' GROUP BY kitchenId
     ) o ON o.kitchenId = k.id WHERE o.unfinished >= 3 AND o.unfinished * 10 >= o.total * 3 ORDER BY o.unfinished DESC LIMIT 200`,
     new Date(c.now().getTime() - 86400_000).toISOString(), c.now().getTime() - 30 * 86400_000),
+  failedRefunds: await c.db.all('SELECT o.id orderId, k.name, o.totalPence, o.refundProblem FROM orders o JOIN kitchens k ON k.id = o.kitchenId WHERE o.refundProblem IS NOT NULL LIMIT 200'),
 }))
 
 action('complete_order', 'admin', false, 'Staff: complete an order without its PIN, after checking with the buyer and the seller that the food was handed over.',

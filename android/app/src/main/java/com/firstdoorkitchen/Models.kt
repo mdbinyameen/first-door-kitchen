@@ -5,6 +5,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.Instant
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.serialization.Serializable
@@ -13,6 +14,7 @@ val ukTime: ZoneId = ZoneId.of("Europe/London")
 
 fun pounds(pence: Int): String = NumberFormat.getCurrencyInstance(Locale.UK).format(pence / 100.0)
 fun shortTime(iso: String): String = Instant.parse(iso).atZone(ukTime).format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.UK))
+fun shortDay(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ukTime).format(DateTimeFormatter.ofPattern("d MMM", Locale.UK))
 
 val allergenNames = listOf(
     "celery", "gluten", "crustaceans", "eggs", "fish", "lupin", "milk", "molluscs", "mustard", "nuts", "peanuts", "sesame", "soya", "sulphites",
@@ -61,6 +63,11 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
 
 @Serializable data class Review(val rating: Int, val comment: String)
 
+@Serializable data class Invoice(val month: String, val pence: Int, val status: String, val chargeAt: Long) {
+    val monthName: String get() = YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMMM", Locale.UK))
+}
+@Serializable data class Link(val url: String)
+
 @Serializable data class Kitchen(
     val id: String, val name: String, val about: String, val cuisine: String, val area: String, val distanceKm: Double? = null,
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
@@ -70,6 +77,8 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
     val freeOrdersLeft: Int = 0, val owedPence: Int = 0, val owedLimitPence: Int = Int.MAX_VALUE,
+    val testMode: Boolean = true, val onlinePaymentsReady: Boolean = false, val commissionCardSaved: Boolean = false, val commissionOverdue: Boolean = false,
+    val invoices: List<Invoice> = emptyList(),
     val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null, val smallPhotoUrl: String? = null,
 ) {
     /** A kitchen without its own picture shows its food instead. */
