@@ -66,3 +66,7 @@ gh variable set FDK_API_URL --body https://your-server
 - Sellers type document references. There is no photo upload, and staff check them by hand.
 - Email addresses are not verified, and there is no password reset.
 - Reports to HMRC, terms, a privacy policy and platform liability need professional advice.
+
+## Copyright
+
+Copyright (c) 2026 BM Tech Studios. All rights reserved. See [LICENSE](LICENSE).
