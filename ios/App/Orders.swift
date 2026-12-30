@@ -60,7 +60,12 @@ struct OrderView: View {
                     if order.progress > 0 { ProgressView(value: order.progress).animation(.easeInOut(duration: 0.6), value: order.progress).accessibilityHidden(true) }
                     if let reason = order.reason { Text("From the kitchen: \(reason)") }
                     if order.payment == "refunded" { Text("Your payment is being refunded.") }
-                    if let link = PaymentLink(order) { Button("Pay \(pounds(order.totalPence))") { payment = link }.buttonStyle(.borderedProminent) }
+                    if let link = PaymentLink(order) { Button(order.payWith == "online" ? "Pay \(pounds(order.totalPence))" : "Confirm order") { payment = link }.buttonStyle(.borderedProminent) }
+                }
+                if let pin = order.pin {
+                    Section { LabeledContent("Your PIN") { Text(pin).font(.title.bold().monospacedDigit()).foregroundStyle(.primary).textSelection(.enabled) } } footer: {
+                        Text("Give this to the seller when you have your food.\(order.paidInPerson.map { " Pay them \(pounds(order.totalPence)) \($0)." } ?? "")")
+                    }
                 }
                 if let courier = order.courier { spot("Your delivery", courier.lat, courier.lng) }
                 if let pickup = order.pickup {

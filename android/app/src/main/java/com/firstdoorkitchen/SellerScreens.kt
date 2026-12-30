@@ -76,7 +76,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
                 "draft" -> { Text("Your kitchen isn't live yet. Send your documents to start selling."); Button({ form = "documents" }) { Text("Send documents") } }
             }
             Heading("Orders")
-            if (orders.isEmpty()) Quiet("Paid orders appear here.")
+            if (orders.isEmpty()) Quiet("New orders appear here.")
         }
         items(orders.size, { orders[it].id }) {
             val o = orders[it]
@@ -112,6 +112,9 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
             }
             Heading("Totals")
             Line("Completed orders", "${k.orderCount}"); Line("Sales", pounds(k.salesPence)); Line("Followers", "${k.followerCount}")
+            if (k.freeOrdersLeft > 0) Line("Orders left without commission", "${k.freeOrdersLeft}")
+            if (k.owedPence > 0) Line("Commission you owe", pounds(k.owedPence))
+            if (k.owedPence >= k.owedLimitPence) Text("Cash and card orders are paused until this is paid. Online orders still work.")
             TextButton({ form = "settings" }) { Text("Kitchen settings") }
         }
     }
@@ -121,6 +124,9 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
     val context = LocalContext.current
     var order by remember { mutableStateOf<Order?>(null) }
     var allergyConfirmed by rememberSaveable { mutableStateOf(false) }
+    var pin by rememberSaveable { mutableStateOf("") }
+    var cancelling by rememberSaveable { mutableStateOf(false) }
+    var reason by rememberSaveable { mutableStateOf("") }
     var refused by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
         if (answers[Manifest.permission.ACCESS_COARSE_LOCATION] == true) DeliveryService.start(context, id) else refused = true
@@ -133,14 +139,25 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
             Title(o.statusText)
             Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", shortTime(o.dueAt))
             o.deliveryAddress?.let { Text(it) }
+            o.paidInPerson?.let { Text(if (o.payment == "due") "Collect ${pounds(o.totalPence)} $it" else "Paid $it", fontWeight = FontWeight.Bold) } ?: if (o.payment == "paid") Text("Paid online") else Unit
             OrderItems(o)
             if (o.status == "placed") {
                 o.allergyNote?.let { Toggle("I can safely make this for someone with: $it", allergyConfirmed) { on -> allergyConfirmed = on } }
                 Act("Accept order", enabled = o.allergyNote == null || allergyConfirmed) { answer(true) }
-                Act("Decline and refund", quiet = true) { answer(false) }
+                Act(if (o.payment == "paid") "Decline and refund" else "Decline", quiet = true) { answer(false) }
             }
             o.nextStatus?.let { (next, label) ->
-                Act(label, Modifier.padding(top = 16.dp)) { order = Session.call("update_order_status", "orderId" to id, "status" to next); if (next == "completed") DeliveryService.stop(context) }
+                val last = next == "completed"
+                if (last) Field("Buyer's 4-digit PIN", pin, keyboard = KeyboardType.NumberPassword) { pin = it }
+                Act(label, Modifier.padding(top = 16.dp), enabled = !last || pin.isNotBlank()) {
+                    order = Session.call("update_order_status", "orderId" to id, "status" to next, "pin" to pin.trim().takeIf { last }); if (last) DeliveryService.stop(context)
+                }
+                TextButton({ cancelling = !cancelling }) { Text("Cancel this order") }
+                if (cancelling) {
+                    Text(if (o.payment == "paid") "The buyer gets a full refund. This can't be undone." else "This can't be undone.")
+                    Field("Reason for the buyer", reason) { reason = it }
+                    Act("Cancel order", enabled = reason.isNotBlank(), quiet = true) { order = Session.call("cancel_accepted_order", "orderId" to id, "reason" to reason); DeliveryService.stop(context) }
+                }
             }
             if (o.status == "out_for_delivery") {
                 Quiet("Your buyer sees where you are only until you mark this as delivered.")
@@ -168,6 +185,8 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
     var radius by rememberSaveable { mutableIntStateOf(k?.deliveryRadiusKm?.toInt()?.coerceAtLeast(1) ?: 3) }
     var fee by rememberSaveable { mutableStateOf(price(k?.deliveryFeePence ?: 250)) }
     var minimum by rememberSaveable { mutableStateOf(price(k?.minimumOrderPence ?: 0)) }
+    var accepts by rememberSaveable { mutableStateOf(k?.accepts ?: listOf("online")) }
+    var inPersonLimit by rememberSaveable { mutableStateOf(price(k?.payInPersonUpToPence ?: 5000)) }
     Page {
         item {
             TextButton(done) { Text("Back") }
@@ -184,11 +203,15 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
             Field("Minimum order in pounds", minimum, keyboard = KeyboardType.Decimal) { minimum = it }
             Toggle("I deliver", delivers) { delivers = it }
             if (delivers) { Counter("Within $radius km", radius, 1..30) { radius = it }; Field("Delivery fee in pounds", fee, keyboard = KeyboardType.Decimal) { fee = it } }
-            Act("Save kitchen") {
+            Heading("How buyers can pay")
+            listOf("online" to "Online in the app", "card" to "Card, on your own machine", "cash" to "Cash").forEach { (way, label) -> Toggle(label, way in accepts) { accepts = if (it) accepts + way else accepts - way } }
+            if (accepts.any { it != "online" }) Field("Largest cash or card order in pounds", inPersonLimit, keyboard = KeyboardType.Decimal) { inPersonLimit = it }
+            Quiet("You owe us the commission on cash and card orders. At £20 owed, buyers can only pay online until it's paid.")
+            Act("Save kitchen", enabled = accepts.isNotEmpty()) {
                 Session.run(
                     "save_kitchen", "name" to name, "about" to about, "cuisine" to cuisine, "address" to address, "postcode" to postcode, "openDays" to days,
                     "openFrom" to from, "openTo" to to, "noticeHours" to notice, "offersDelivery" to delivers, "deliveryRadiusKm" to if (delivers) radius else 0,
-                    "deliveryFeePence" to if (delivers) pence(fee) else 0, "minimumOrderPence" to pence(minimum), "photo" to photo?.base64(),
+                    "deliveryFeePence" to if (delivers) pence(fee) else 0, "minimumOrderPence" to pence(minimum), "accepts" to accepts, "payInPersonUpToPence" to pence(inPersonLimit), "photo" to photo?.base64(),
                 )
                 done()
             }

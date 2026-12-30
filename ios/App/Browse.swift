@@ -250,6 +250,7 @@ struct CheckoutView: View {
     let kitchen: Kitchen
     @Binding var basket: [String: Int]
     @State private var delivery = false
+    @State private var payWith = "online"
     @State private var due = Date.now
     @State private var address = ""
     @State private var postcode = UserDefaults.standard.string(forKey: "postcode") ?? ""
@@ -260,6 +261,8 @@ struct CheckoutView: View {
 
     private var chosen: [Dish] { kitchen.dishes.filter { basket[$0.id] != nil } }
     private var total: Int { chosen.reduce(0) { $0 + $1.pricePence * basket[$1.id]! } + (delivery ? kitchen.deliveryFeePence : 0) }
+
+    private var ways: [String] { kitchen.accepts.filter { $0 == "online" || total <= kitchen.payInPersonUpToPence } }
 
     var body: some View {
         NavigationStack {
@@ -281,12 +284,20 @@ struct CheckoutView: View {
                     TextField("Any allergies?", text: $allergy, axis: .vertical)
                     TextField("Note for the cook", text: $note, axis: .vertical)
                 } footer: { Text("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.") }
-                Section { LabeledContent("Total", value: pounds(total)).font(.headline); ActionButton(title: "Continue to payment", problem: $problem, work: place) }
+                Section {
+                    LabeledContent("Total", value: pounds(total)).font(.headline)
+                    if ways.isEmpty { Text("This kitchen can't take this order right now.") }
+                    else {
+                        Picker("Pay", selection: $payWith) { ForEach(ways, id: \.self) { Text(["online": "Online now", "cash": "In cash to the seller"][$0] ?? "By card to the seller").tag($0) } }
+                        ActionButton(title: payWith == "online" ? "Continue to payment" : "Continue", problem: $problem, work: place)
+                    }
+                }
             }
             .environment(\.timeZone, TimeZone(identifier: "Europe/London")!)
             .navigationTitle("Checkout").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { dismiss() } }
             .onAppear { due = kitchen.firstSlot() ?? .now }
+            .onChange(of: ways, initial: true) { if !ways.contains(payWith) { payWith = ways.first ?? "online" } }
             .sheet(item: $payment, onDismiss: { basket = [:]; dismiss() }) { SafariView(url: $0.url).ignoresSafeArea() }
             .failure($problem)
         }
@@ -294,7 +305,7 @@ struct CheckoutView: View {
     private func place() async throws {
         var input: [String: Any] = [
             "kitchenId": kitchen.id, "items": chosen.map { ["dishId": $0.id, "quantity": basket[$0.id]!] as [String: Any] },
-            "fulfilment": delivery ? "delivery" : "pickup", "dueAt": due.ISO8601Format(),
+            "fulfilment": delivery ? "delivery" : "pickup", "payWith": payWith, "dueAt": due.ISO8601Format(),
         ]
         if delivery { input["deliveryAddress"] = address; input["deliveryPostcode"] = postcode }
         if !allergy.trimmingCharacters(in: .whitespaces).isEmpty { input["allergyNote"] = allergy }

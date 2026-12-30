@@ -65,9 +65,11 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val id: String, val name: String, val about: String, val cuisine: String, val area: String, val distanceKm: Double? = null,
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
+    val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,
     val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
+    val freeOrdersLeft: Int = 0, val owedPence: Int = 0, val owedLimitPence: Int = Int.MAX_VALUE,
     val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null, val smallPhotoUrl: String? = null,
 ) {
     val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
@@ -96,11 +98,12 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
 @Serializable data class Courier(val lat: Double, val lng: Double, val updatedAt: String)
 
 @Serializable data class Order(
-    val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val fulfilment: String, val dueAt: String,
+    val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val payWith: String = "online", val pin: String? = null, val fulfilment: String, val dueAt: String,
     val items: List<OrderItem>, val deliveryFeePence: Int, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
     val reason: String? = null, val paymentUrl: String? = null, val pickup: Pickup? = null, val courier: Courier? = null,
     val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val kitchenPhotoUrl: String? = null,
 ) {
+    val paidInPerson: String? get() = when (payWith) { "cash" -> "in cash"; "card" -> "by card"; else -> null }
     val isOpen: Boolean get() = status !in setOf("completed", "rejected", "cancelled")
 
     /** How far along the order is, 0 to 1. */
@@ -108,7 +111,7 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
         "placed" -> .1f; "accepted" -> .25f; "cooking" -> .5f; "ready" -> .8f; "out_for_delivery" -> .9f; "completed" -> 1f; else -> 0f
     }
     val statusText: String get() = when (status) {
-        "awaiting_payment" -> "Waiting for payment"
+        "awaiting_payment" -> if (payWith == "online") "Waiting for payment" else "Waiting for you to confirm"
         "placed" -> "Waiting for the kitchen"
         "accepted" -> "Accepted"
         "cooking" -> "Cooking"

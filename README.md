@@ -93,6 +93,7 @@ gh variable set FDK_API_URL --body https://your-server
 ## Before real customers
 
 - Set up hosting and backups as described above.
+- Commission is 10% of the food price, set in `server/src/actions.ts`. Each kitchen's first 50 completed orders are free. **There is no way yet to pay owed commission.**
 - Payments are a test page and take no money. The server refuses to start with `NODE_ENV=production` until Stripe is connected.
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
 - Sellers type document references. They can't upload the documents, and staff check them by hand.
