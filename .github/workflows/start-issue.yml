@@ -13,6 +13,8 @@ jobs:
       ISSUE: ${{ github.event.issue.number }}
       TITLE: ${{ github.event.issue.title }}
     steps:
+      # gh issue develop fetches the new branch, so it needs a repository on disk.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           words=$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | cut -c1-50 | sed 's/^-*//; s/-*$//')
           branch="$ISSUE-$words"
