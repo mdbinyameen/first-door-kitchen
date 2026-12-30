@@ -1,5 +1,5 @@
 import { allergenNames, runAction, type Context, type Scope } from './actions.ts'
-import { writeDraft } from './ai.ts'
+import { writeDraft, writeRecipe } from './ai.ts'
 import { signUp } from './auth.ts'
 import type { Db } from './db.ts'
 
@@ -24,7 +24,7 @@ export async function seedDemo(db: Db, baseUrl: string) {
   for (const { email, name, kitchen: { lat, lng, ...kitchen }, dishes } of sellers) {
     await signUp(db, { email, name, password: demoPassword })
     const { id } = await db.get('SELECT id FROM users WHERE email = ?', email) as { id: string }
-    const c: Context = { db, baseUrl, now: () => new Date(), findPostcode: async () => ({ lat, lng }), writeDraft, user: { id, name, scopes: ['order', 'kitchen', 'admin'] as Scope[] } }
+    const c: Context = { db, baseUrl, now: () => new Date(), findPostcode: async () => ({ lat, lng }), writeDraft, writeRecipe, user: { id, name, scopes: ['order', 'kitchen', 'admin'] as Scope[] } }
     const saved = await runAction('save_kitchen', { ...kitchen, address: '1 Example Street', openFrom: '11:00', openTo: '20:00' }, c) as { id: string }
     for (const { contains, may, detail, ...dish } of dishes as (typeof sellers)[number]['dishes']) {
       await runAction('save_dish', { ...dish, allergenDetail: detail, portionsPerDay: 20, allergens: Object.fromEntries(allergenNames.map(a =>

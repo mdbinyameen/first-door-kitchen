@@ -1,9 +1,10 @@
 import { randomUUID, randomBytes, randomInt } from 'node:crypto'
 import * as z from 'zod/v4'
-import type { Draft } from './ai.ts'
+import type { Draft, RecipeDraft } from './ai.ts'
 import type { Db, Row } from './db.ts'
 import type { Payments } from './stripe.ts'
 import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
+import { isLow, stockRows, useStock } from './stock.ts'
 
 // Every feature is one action here. The app API, the MCP tools, the CLI and openapi.json are all generated from this list.
 
@@ -16,6 +17,7 @@ export type Context = {
   now: () => Date
   findPostcode: (postcode: string) => Promise<{ lat: number; lng: number }>
   writeDraft: (from: { photo?: Buffer; notes?: string }) => Promise<Draft>
+  writeRecipe: (from: { name: string; description: string; ingredients: string; portions: number; stock: string[] }) => Promise<RecipeDraft>
   /** Missing means test mode: orders are confirmed without taking money. */
   payments?: Payments
 }
@@ -567,6 +569,14 @@ action('submit_kitchen_documents', 'kitchen', false,
     return { status: 'pending' }
   }))
 
+/** Each use of AI help costs money, so one account cannot run up the bill. */
+export const countHelp = (c: Signed) => atomically(c, async c => {
+  await c.db.get(`SELECT 1 FROM users WHERE id = ? ${hold}`, c.user.id)
+  const used = await c.db.get('SELECT COUNT(*) count FROM drafts WHERE userId = ? AND createdAt > ?', c.user.id, c.now().getTime() - 86400_000)
+  if (used!.count >= 30) throw new ActionError('You have used writing help 30 times today. You can fill in the form yourself.', 429)
+  await insert(c.db, 'drafts', { userId: c.user.id, createdAt: c.now().getTime() })
+})
+
 action('draft_dish', 'kitchen', true,
   "Write a draft listing from the seller's photo, their own words, or both. Nothing is saved. Ingredients may be incomplete and allergensToCheck are only reminders: the seller must check the draft and answer every allergen before save_dish.",
   { photo: photo.optional(), notes: text(1000).optional().describe('What the seller says about the dish, including price and portions if they want those filled in') },
@@ -574,13 +584,7 @@ action('draft_dish', 'kitchen', true,
     if (!input.photo && !input.notes) throw new ActionError('Add a photo or a few words about the dish.')
     await myKitchen(c)
     const picture = input.photo && cleanJpeg(Buffer.from(input.photo, 'base64'))
-    await atomically(c, async c => {
-      await c.db.get(`SELECT 1 FROM users WHERE id = ? ${hold}`, c.user.id)
-      // Each draft costs money, so one account cannot run up the bill.
-      const used = await c.db.get('SELECT COUNT(*) count FROM drafts WHERE userId = ? AND createdAt > ?', c.user.id, c.now().getTime() - 86400_000)
-      if (used!.count >= 30) throw new ActionError('You have used writing help 30 times today. You can fill in the form yourself.', 429)
-      await insert(c.db, 'drafts', { userId: c.user.id, createdAt: c.now().getTime() })
-    })
+    await countHelp(c)
     const { isFood, ...draft } = await c.writeDraft({ photo: picture || undefined, notes: input.notes })
     if (!isFood) throw new ActionError("That doesn't look like food. Try another photo.")
     const within = (value: number | null, min: number, max: number) => value !== null && value >= min && value <= max ? value : null
@@ -651,10 +655,13 @@ action('respond_to_order', 'kitchen', false,
     if (input.accept && order.allergyNote && !input.allergyConfirmed) {
       throw new ActionError(`The buyer has an allergy: "${order.allergyNote}". Confirm you can meet it, or decline.`)
     }
+    const lowBefore = new Set((await stockRows(c.db, order.kitchenId)).filter(isLow).map(s => s.id))
     await update(c.db, 'orders', order.id, input.accept ? { status: 'accepted' }
       : { status: 'rejected', ...undone(c, order), reason: input.reason ?? null })
     await notify(c, order.buyerId, input.accept ? 'Order accepted' : 'Order declined',
       input.accept ? `Your order for ${shortDay(order)} is confirmed.` : `The kitchen could not take this order.${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
+    const nowLow = (await stockRows(c.db, order.kitchenId)).filter(s => isLow(s) && !lowBefore.has(s.id))
+    if (nowLow.length) await notify(c, c.user.id, 'Stock is running low', `After this order you are low on: ${nowLow.map(s => s.name).join(', ')}.`, { kitchenId: order.kitchenId })
     return orderView(c, await kitchenOrder(c, order.id), 'seller')
   }))
 
@@ -675,6 +682,7 @@ async function complete(c: Context, k: Row, order: Row) {
   // Online commission was fixed when the buyer paid.
   const commissionPence = order.commissionPence ?? await commissionFor(c, k, order)
   await update(c.db, 'orders', order.id, { status: 'completed', payment: 'paid', commissionPence, ...finished })
+  await useStock(c.db, order.id)
   if (!commissionPence) await update(c.db, 'kitchens', k.id, { freeOrdersLeft: Math.max(0, k.freeOrdersLeft - 1) })
   // Stripe already sent us online commission, so only money the seller took in person is owed.
   else if (order.payWith !== 'online') await owe(c, k, order.id, 'commission', commissionPence)
