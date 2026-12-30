@@ -14,7 +14,7 @@ Every feature is one entry in `server/src/actions.ts`. The API, MCP tools, comma
 ## Run it
 
 ```sh
-cd server && docker compose up -d --wait # Postgres on port 5433, also used by npm test
+cd server && docker compose up -d --wait # Postgres and a photo store, also used by npm test
 npm ci && npm run dev                   # http://localhost:8420 with demo data
 cd ios && xcodegen && open FirstDoorKitchen.xcodeproj
 cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
@@ -36,6 +36,29 @@ Staff approve sellers from the command line. Make an account staff with `node sr
 Assistants that support remote MCP servers connect to `https://<your server>/mcp`. The person signs in and chooses whether the assistant can order, manage their kitchen, or both. An assistant can prepare an order, but the buyer pays on the payment page. Staff actions are never available to assistants.
 
 Gemini on Android uses AppFunctions, which needs acceptance into [Google's preview](https://developer.android.com/ai/appfunctions).
+
+## Hosting
+
+`server/Dockerfile` runs the app on any container host. It needs:
+
+| Setting | Value |
+|---|---|
+| `DATABASE_URL` | Managed Postgres in the UK |
+| `FDK_BASE_URL` | Your own web address, so the host can change without an app update |
+| `PHOTO_BUCKET_URL`, `PHOTO_REGION`, `PHOTO_KEY_ID`, `PHOTO_SECRET` | An S3-style bucket for photos |
+| `PHOTOS_URL` | Optional: the CDN address in front of that bucket. The bucket must then allow public reads |
+
+### Backups
+
+`server/backup/Dockerfile` makes an encrypted copy of the database, copies the photos to a second provider, and exits. Run it once a day.
+
+1. On your own computer, run `age-keygen -o backup-key.txt`. **Keep this file in two safe places away from the servers. Without it, the backups can't be read.** Give the job only the public key, as `BACKUP_PUBLIC_KEY`.
+2. Create a private bucket with another provider, in London. Turn on versioning and Object Lock for 30 days, and delete old versions and `database/` files after 35 days.
+3. Give the job the settings listed at the top of `backup.sh`. Its key for the backup bucket should not be able to delete versions or change the lock.
+4. Set an alert for when the job fails or does not run.
+5. Every month, run `restore.sh` into a new, empty database and check the newest order.
+
+Deleted accounts leave the backups within 35 days. After a restore, delete again any account closed since that backup. `server/backup/test.sh` runs a full backup and restore locally, and CI runs it on every change.
 
 ## From issue to Google Play
 
@@ -69,7 +92,7 @@ gh variable set FDK_API_URL --body https://your-server
 
 ## Before real customers
 
-- Set `DATABASE_URL` to a managed Postgres in the UK. **There are no backups yet.**
+- Set up hosting and backups as described above.
 - Payments are a test page and take no money. The server refuses to start with `NODE_ENV=production` until Stripe is connected.
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
 - Sellers type document references. They can't upload the documents, and staff check them by hand.

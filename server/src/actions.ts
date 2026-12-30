@@ -2,7 +2,7 @@ import { randomUUID, randomBytes } from 'node:crypto'
 import * as z from 'zod/v4'
 import type { Draft } from './ai.ts'
 import type { Db, Row } from './db.ts'
-import { cleanJpeg } from './photo.ts'
+import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
 
 // Every feature is one action here. The app API, the MCP tools, the CLI and openapi.json are all generated from this list.
 
@@ -119,17 +119,23 @@ export function londonTime(date: Date) {
   }
 }
 
-const photoUrl = (c: Context, photoId: string | null) => photoId ? `${c.baseUrl}/photos/${photoId}` : null
-// shortcut: photos live in the database; move them to object storage when it passes a few gigabytes.
-async function replacePhoto(db: Db, data: Buffer, oldId?: string | null) {
-  const photoId = randomUUID()
-  await db.run('INSERT INTO photos VALUES (?, ?)', photoId, data)
-  if (oldId) await db.run('DELETE FROM photos WHERE id = ?', oldId)
-  return photoId
+// PHOTOS_URL is the CDN in front of the photo store. Without it this server passes photos on.
+const photoUrls = (c: Context, photoId: string | null) => {
+  const url = photoId && `${process.env.PHOTOS_URL ?? `${c.baseUrl}/photos`}/${photoId}`
+  return { photoUrl: url || null, smallPhotoUrl: url ? `${url}-small` : null }
 }
-
+/** Stores the new photo, saves the change, then removes whichever photo is no longer used. */
+async function withPhoto<T>(photo: string | undefined, save: (photoId?: string) => Promise<{ result: T; replaced?: string | null }>) {
+  const photoId = photo ? await savePhoto(photo) : undefined
+  let unused: string | undefined = photoId
+  try {
+    const { result, replaced } = await save(photoId)
+    unused = photoId ? replaced ?? undefined : undefined
+    return result
+  } finally { if (unused) await removePhoto(unused).catch(error => console.error(`Photo ${unused} was not removed:`, error)) }
+}
 const dishView = (c: Context) => (d: Row) => ({
-  id: d.id, name: d.name, photoUrl: photoUrl(c, d.photoId), category: d.category as Category, diets: JSON.parse(d.diets) as string[], description: d.description, pricePence: d.pricePence, ingredients: d.ingredients,
+  id: d.id, name: d.name, ...photoUrls(c, d.photoId), category: d.category as Category, diets: JSON.parse(d.diets) as string[], description: d.description, pricePence: d.pricePence, ingredients: d.ingredients,
   allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, portionsPerDay: d.portionsPerDay, active: !!d.active,
 })
 
@@ -140,7 +146,7 @@ const kitchenRows = `SELECT k.*, r.rating, r.reviewCount, EXISTS (SELECT 1 FROM 
 function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
   const area = approximate(k)
   return {
-    id: k.id, name: k.name, photoUrl: photoUrl(c, k.photoId), about: k.about, cuisine: k.cuisine,
+    id: k.id, name: k.name, ...photoUrls(c, k.photoId), about: k.about, cuisine: k.cuisine,
     area: k.postcode.split(' ')[0], approximateLocation: area,
     distanceKm: from ? Math.round(distanceKm(from, area) * 10) / 10 : null,
     openDays: JSON.parse(k.openDays), openFrom: k.openFrom, openTo: k.openTo, noticeHours: k.noticeHours,
@@ -157,7 +163,7 @@ const orderRows = `SELECT o.*, k.name kitchenName, k.photoId kitchenPhotoId, k.a
 function orderView(c: Context, o: Row, viewer: 'buyer' | 'seller') {
   const accepted = ['accepted', 'cooking', 'ready', 'out_for_delivery'].includes(o.status)
   return {
-    id: o.id, kitchenId: o.kitchenId, kitchenName: o.kitchenName, kitchenPhotoUrl: photoUrl(c, o.kitchenPhotoId), status: o.status, payment: o.payment,
+    id: o.id, kitchenId: o.kitchenId, kitchenName: o.kitchenName, kitchenPhotoUrl: photoUrls(c, o.kitchenPhotoId).smallPhotoUrl, status: o.status, payment: o.payment,
     fulfilment: o.fulfilment, dueAt: o.dueAt, items: JSON.parse(o.items),
     subtotalPence: o.subtotalPence, deliveryFeePence: o.deliveryFeePence, totalPence: o.totalPence,
     note: o.note, allergyNote: o.allergyNote, reason: o.reason,
@@ -410,22 +416,21 @@ action('save_kitchen', 'kitchen', false,
   async ({ photo, ...input }, c) => {
     if (input.openFrom >= input.openTo) throw new ActionError('openTo must be later than openFrom.')
     if (input.offersDelivery && input.deliveryRadiusKm <= 0) throw new ActionError('Set a delivery radius.')
-    const picture = photo && cleanJpeg(Buffer.from(photo, 'base64'))
     const place = await c.findPostcode(input.postcode)
     const row = {
       ...input, ...place, postcode: input.postcode.toUpperCase().replace(/\s/g, '').replace(/(...)$/, ' $1'),
       openDays: JSON.stringify([...new Set(input.openDays)]), offersDelivery: Number(input.offersDelivery),
     }
-    return atomically(c, async c => {
+    return withPhoto(photo, photoId => atomically(c, async c => {
       const existing = await c.db.get(`SELECT * FROM kitchens WHERE ownerId = ? ${hold}`, c.user.id)
-      const all = { ...row, ...(picture && { photoId: await replacePhoto(c.db, picture, existing?.photoId) }) }
+      const all = { ...row, ...(photoId && { photoId }) }
       const moved = existing && (existing.address !== row.address || existing.postcode !== row.postcode)
       if (!existing) await insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all })
       else await update(c.db, 'kitchens', existing.id, moved && existing.status !== 'suspended'
         ? { ...all, status: 'draft', registrationRef: null } : all)
       const saved = await myKitchen(c)
-      return { id: saved.id, status: saved.status }
-    })
+      return { result: { id: saved.id as string, status: saved.status as string }, replaced: existing?.photoId }
+    }))
   })
 
 action('submit_kitchen_documents', 'kitchen', false,
@@ -483,7 +488,6 @@ action('save_dish', 'kitchen', false,
     }
     const labels = new Set<string>(input.diets)
     if (labels.has('vegan')) labels.add('vegetarian')
-    const picture = photo && cleanJpeg(Buffer.from(photo, 'base64'))
     if ((input.allergens.gluten !== 'does_not_contain' || input.allergens.nuts !== 'does_not_contain') && !input.allergenDetail) {
       throw new ActionError('Say which cereals or nuts in allergenDetail, for example "wheat; almond".')
     }
@@ -491,17 +495,17 @@ action('save_dish', 'kitchen', false,
       throw new ActionError('Confirm that this dish contains none of the 14 allergens (noAllergensConfirmed).')
     }
     const savedId = dishId ?? randomUUID()
-    return atomically(c, async c => {
+    return withPhoto(photo, photoId => atomically(c, async c => {
       const existing = dishId && await c.db.get(`SELECT photoId FROM dishes WHERE id = ? AND kitchenId = ? ${hold}`, dishId, k.id)
       if (dishId && !existing) throw new ActionError('Dish not found.', 404)
       const row = {
         ...input, allergens: JSON.stringify(input.allergens), diets: JSON.stringify([...labels]),
-        ...(picture && { photoId: await replacePhoto(c.db, picture, existing ? existing.photoId : null) }),
+        ...(photoId && { photoId }),
       }
       if (existing) await update(c.db, 'dishes', savedId, row)
       else await insert(c.db, 'dishes', { id: savedId, kitchenId: k.id, ...row })
-      return dishView(c)((await c.db.get('SELECT * FROM dishes WHERE id = ?', savedId))!)
-    })
+      return { result: dishView(c)((await c.db.get('SELECT * FROM dishes WHERE id = ?', savedId))!), replaced: existing ? existing.photoId : null }
+    }))
   })
 
 action('set_dish_active', 'kitchen', false, 'Show or hide a dish on the menu.', { dishId: id, active: z.boolean() }, async (input, c) => {

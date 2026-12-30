@@ -54,7 +54,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
 @Serializable data class Dish(
     val id: String, val name: String, val description: String, val pricePence: Int, val ingredients: String,
     val allergens: Map<String, String>, val allergenDetail: String, val portionsPerDay: Int, val active: Boolean,
-    val photoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(),
+    val photoUrl: String? = null, val smallPhotoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(),
 ) {
     val dietText: String get() = diets.filterNot { it == "vegetarian" && "vegan" in diets }.joinToString().capital()
 }
@@ -68,7 +68,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
-    val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null,
+    val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null, val smallPhotoUrl: String? = null,
 ) {
     val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
     val practical: String get() = listOfNotNull(

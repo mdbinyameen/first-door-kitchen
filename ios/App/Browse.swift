@@ -82,9 +82,9 @@ struct BrowseView: View {
                 NavigationLink(value: kitchen.id) {
                     VStack(alignment: .leading, spacing: 10) {
                         let photos = kitchen.dishes.filter { $0.photoUrl != nil }.prefix(3)
-                        if !photos.isEmpty { HStack(spacing: 6) { ForEach(photos) { FoodPicture(url: $0.photoUrl).frame(height: 110) } } }
+                        if !photos.isEmpty { HStack(spacing: 6) { ForEach(photos) { FoodPicture(url: $0.smallPhotoUrl).frame(height: 110) } } }
                         HStack(alignment: .top, spacing: 14) {
-                            FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 60, height: 60)
+                            FoodPicture(url: kitchen.smallPhotoUrl, type: kitchen.dishes.first?.category).frame(width: 60, height: 60)
                             VStack(alignment: .leading, spacing: 4) {
                             Text(kitchen.name).font(.title3.weight(.semibold))
                             Text(kitchen.dishes.prefix(3).map(\.name).joined(separator: ", ")).lineLimit(2)
@@ -111,7 +111,7 @@ struct BrowseView: View {
                 let area = CLLocationCoordinate2D(latitude: kitchen.approximateLocation.lat, longitude: kitchen.approximateLocation.lng)
                 MapCircle(center: area, radius: 600).foregroundStyle(Color.doorBlue.opacity(0.15))
                 Annotation(kitchen.name, coordinate: area) {
-                    Button { path.append(kitchen.id) } label: { FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 44, height: 44).contentShape(.rect) }
+                    Button { path.append(kitchen.id) } label: { FoodPicture(url: kitchen.smallPhotoUrl, type: kitchen.dishes.first?.category).frame(width: 44, height: 44).contentShape(.rect) }
                         .accessibilityLabel(kitchen.name)
                 }
             }
@@ -178,7 +178,7 @@ struct KitchenView: View {
             if let kitchen {
                 Section {
                     HStack(spacing: 16) {
-                        FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 96, height: 96)
+                        FoodPicture(url: kitchen.smallPhotoUrl, type: kitchen.dishes.first?.category).frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(kitchen.name).font(.title.bold())
                             Text(kitchen.cuisine)

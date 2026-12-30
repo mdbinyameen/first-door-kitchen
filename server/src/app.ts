@@ -9,6 +9,7 @@ import { ActionError, actions, orderForPayment, payOrder, runAction, type Contex
 import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue, signIn, signUp, userFor } from './auth.ts'
 import { writeDraft as askClaude } from './ai.ts'
 import type { Db } from './db.ts'
+import { readPhoto } from './photo.ts'
 
 const compress = promisify(gzip)
 type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft'] }
@@ -141,9 +142,9 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
     if (path === '/openapi.json') return send(res, 200, openapi)
     if (path === '/llms.txt') return send(res, 200, `${guide}\n\nMCP server: ${baseUrl}/mcp\nOpenAPI: ${baseUrl}/openapi.json\n`, { 'content-type': 'text/plain; charset=utf-8' })
     if (path.startsWith('/photos/')) {
-      const photo = await db.get('SELECT data FROM photos WHERE id = ?', path.slice(8))
+      const photo = await readPhoto(path.slice(8))
       if (!photo) throw new ActionError('Photo not found.', 404)
-      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-content-type-options': 'nosniff' }).end(photo.data)
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' }).end(photo)
       return
     }
     if (path === '/health') { await db.get('SELECT 1'); return send(res, 200, { ok: true }) }
