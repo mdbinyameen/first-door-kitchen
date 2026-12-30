@@ -6,7 +6,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { allergenNames } from '../src/actions.ts'
+import { allergenNames, answerTime, cancelUnanswered } from '../src/actions.ts'
 import { writeDraft, type Draft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
 import { openDb } from '../src/db.ts'
@@ -330,6 +330,46 @@ test('the draft request to Claude has the expected shape, and a refusal is expla
     reply = { stop_reason: 'refusal', content: [] }
     await assert.rejects(writeDraft({ notes: 'x' }), /not available/)
   } finally { claude.closeAllConnections(); claude.close() }
+})
+
+test('kitchens get 2 or 6 hours to answer, never at night, and never more than half the time left', () => {
+  const by = (placed: string, dueAt: string, quantity = 1) => new Date(answerTime(new Date(placed), { items: JSON.stringify([{ quantity }]), dueAt, dueDay: dueAt.slice(0, 10) })).toISOString().slice(0, 16)
+  assert.equal(by('2027-01-04T11:00Z', '2027-01-04T19:00Z'), '2027-01-04T13:00', 'same day')
+  assert.equal(by('2027-01-04T11:00Z', '2027-01-06T19:00Z'), '2027-01-04T17:00', 'later day')
+  assert.equal(by('2027-01-04T06:30Z', '2027-01-04T21:30Z', 20), '2027-01-04T12:30', 'party order')
+  assert.equal(by('2027-01-04T23:00Z', '2027-01-06T19:00Z'), '2027-01-05T10:00', 'at night')
+  assert.equal(by('2027-07-05T19:00Z', '2027-07-08T19:00Z'), '2027-07-06T09:00', 'summer time')
+  assert.equal(by('2027-01-04T11:00Z', '2027-01-04T12:00Z'), '2027-01-04T11:30', 'due soon')
+})
+
+test('an unanswered order is cancelled and refunded once, and an answered one is left alone', async () => {
+  const [missed, answered] = [await ok('place_order', order(), buyer), await ok('place_order', order(), buyer)]
+  await pay(missed); await pay(answered)
+  await ok('respond_to_order', { orderId: answered.id, accept: true }, seller)
+  const { answerBy } = await ok('get_order', { orderId: missed.id }, buyer)
+  assert.ok((await ok('get_updates', {}, seller)).updates.some((u: any) => u.orderId === missed.id && /^Answer by/.test(u.label)))
+  const before = clock
+  try {
+    clock = new Date(Date.parse(answerBy) - 1000); await cancelUnanswered(server.context())
+    assert.equal((await ok('get_order', { orderId: missed.id }, buyer)).status, 'placed')
+    clock = new Date(answerBy); await Promise.all([cancelUnanswered(server.context()), cancelUnanswered(second.context())])
+    const ended = await ok('get_order', { orderId: missed.id }, buyer)
+    assert.deepEqual([ended.status, ended.payment, ended.answerBy], ['rejected', 'refunded', null])
+    assert.equal((await ok('get_order', { orderId: answered.id }, buyer)).status, 'accepted')
+    assert.equal((await ok('list_notifications', {}, seller)).notifications.filter((n: any) => n.title === 'You missed an order').length, 1)
+    await fails('respond_to_order', { orderId: missed.id, accept: true }, seller, /already answered/)
+  } finally { clock = before }
+  await ok('cancel_accepted_order', { orderId: answered.id, reason: 'test' }, seller)
+})
+
+test('a busy kitchen takes no new orders until midnight', async () => {
+  await ok('pause_orders', { paused: true }, seller)
+  assert.equal((await ok('get_kitchen', { kitchenId })).paused, true)
+  await fails('place_order', order(), buyer, /busy/)
+  const before = clock
+  try { clock = new Date('2027-01-05T00:00:01Z'); assert.equal((await ok('get_kitchen', { kitchenId })).paused, false) } finally { clock = before }
+  await ok('pause_orders', { paused: false }, seller)
+  assert.equal((await ok('get_kitchen', { kitchenId })).paused, false)
 })
 
 test('repeated wrong passwords are slowed down', async () => {

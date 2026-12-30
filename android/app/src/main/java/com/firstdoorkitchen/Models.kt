@@ -73,7 +73,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
     val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,
-    val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
+    val paused: Boolean = false, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
     val freeOrdersLeft: Int = 0, val owedPence: Int = 0, val owedLimitPence: Int = Int.MAX_VALUE,
@@ -112,7 +112,7 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
     val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val payWith: String = "online", val pin: String? = null, val fulfilment: String, val dueAt: String,
     val items: List<OrderItem>, val deliveryFeePence: Int, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
     val reason: String? = null, val paymentUrl: String? = null, val pickup: Pickup? = null, val courier: Courier? = null,
-    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val kitchenPhotoUrl: String? = null,
+    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val answerBy: String? = null, val kitchenPhotoUrl: String? = null,
 ) {
     val paidInPerson: String? get() = when (payWith) { "cash" -> "in cash"; "card" -> "by card"; else -> null }
     val isOpen: Boolean get() = status !in setOf("completed", "rejected", "cancelled")

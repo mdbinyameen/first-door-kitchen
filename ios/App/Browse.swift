@@ -265,6 +265,7 @@ struct KitchenFacts: View {
     var body: some View {
         let k = kitchen
         Flow {
+            if k.paused == true { fact("hourglass", "Busy today", "Busy, no new orders today") }
             if let rating = k.rating.map({ $0.formatted(.number.precision(.fractionLength(1))) }) { fact("star.fill", "\(rating) (\(k.reviewCount))", "Rated \(rating) from \(k.reviewCount) reviews") }
             if let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
             if !k.offersDelivery || all { fact("bag", "Pickup", "Pickup around \(k.area)") }

@@ -118,6 +118,7 @@ import kotlinx.coroutines.launch
 ) { Icon(painterResource(icon), null, Modifier.size(18.dp)); Text(text, style = MaterialTheme.typography.labelLarge) }
 
 @Composable fun KitchenFacts(k: Kitchen, all: Boolean) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (k.paused) Fact(R.drawable.ic_timer, "Busy today", "Busy, no new orders today")
     k.rating?.let { Fact(R.drawable.ic_star, "${String.format(Locale.UK, "%.1f", it)} (${k.reviewCount})", "Rated ${String.format(Locale.UK, "%.1f", it)} from ${k.reviewCount} reviews") }
     k.distanceKm?.let { Fact(R.drawable.ic_location_on, "$it km", "$it km away") }
     if (!k.offersDelivery || all) Fact(R.drawable.ic_shopping_bag, "Pickup", "Pickup around ${k.area}")

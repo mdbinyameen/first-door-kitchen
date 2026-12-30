@@ -21,6 +21,13 @@ struct SellerView: View {
             List {
                 if let kitchen {
                     if kitchen.status != "live" { Section { StatusNote(status: kitchen.status ?? "") { sheet = .documents } } }
+                    if kitchen.status == "live" {
+                        let paused = kitchen.paused == true
+                        Section {
+                            if paused { Label("Busy: no new orders until midnight.", systemImage: "hourglass").bold() }
+                            ActionButton(title: paused ? "Take orders again" : "Busy? Stop new orders today", problem: $problem) { try await session.run("pause_orders", ["paused": !paused]); await load() }
+                        }
+                    }
                     Section("Orders") {
                         if orders.isEmpty { Text("New orders appear here.").foregroundStyle(.secondary) }
                         ForEach(orders) { order in
@@ -28,7 +35,7 @@ struct SellerView: View {
                                 VStack(alignment: .leading) {
                                     Text(order.due, format: .dateTime.weekday().day().month().hour().minute()).font(.headline)
                                     Text(order.items.map { "\($0.quantity) × \($0.name)" }.joined(separator: ", "))
-                                    Text(order.status == "placed" ? "Needs your answer" : order.statusText).foregroundStyle(order.status == "placed" ? Color.doorBlue : .secondary)
+                                    Text(order.answerTime.map { "Answer by \($0)" } ?? (order.status == "placed" ? "Needs your answer" : order.statusText)).foregroundStyle(order.status == "placed" ? Color.doorBlue : .secondary)
                                     if order.allergyNote != nil { Label("Allergy note", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()) }
                                 }
                             }
@@ -154,6 +161,7 @@ struct SellerOrderView: View {
         List {
             Section {
                 Text(order.status == "placed" ? "Needs your answer" : order.statusText).font(.title.bold())
+                if let time = order.answerTime { Text("Answer by \(time), or it is cancelled.").bold() }
                 LabeledContent("For", value: order.buyerName ?? "")
                 LabeledContent(order.fulfilment == "pickup" ? "Pickup" : "Delivery") { Text(order.due, format: .dateTime.weekday().day().month().hour().minute()) }
                 if let address = order.deliveryAddress { Text(address).textSelection(.enabled) }
