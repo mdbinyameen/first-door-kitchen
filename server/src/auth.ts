@@ -11,44 +11,41 @@ export const accessLife = 3600_000
 export type Kind = 'app' | 'access' | 'refresh' | 'code'
 type TokenRow = { userId: string; kind: Kind; clientId: string; scopes: string; expiresAt: number; redirectUri: string | null; challenge: string | null }
 
-export function issue(db: Db, kind: Kind, userId: string, clientId: string, scopes: Scope[], life: number, code?: { redirectUri: string; challenge: string }) {
+export async function issue(db: Db, kind: Kind, userId: string, clientId: string, scopes: Scope[], life: number, code?: { redirectUri: string; challenge: string }) {
   const token = randomBytes(32).toString('base64url')
-  db.prepare('DELETE FROM tokens WHERE expiresAt < ?').run(Date.now())
-  db.prepare('INSERT INTO tokens (hash, userId, kind, clientId, scopes, expiresAt, redirectUri, challenge) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(hash(token), userId, kind, clientId, scopes.join(' '), Date.now() + life, code?.redirectUri ?? null, code?.challenge ?? null)
+  await db.run('DELETE FROM tokens WHERE expiresAt < ?', Date.now())
+  await db.run('INSERT INTO tokens (hash, userId, kind, clientId, scopes, expiresAt, redirectUri, challenge) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    hash(token), userId, kind, clientId, scopes.join(' '), Date.now() + life, code?.redirectUri ?? null, code?.challenge ?? null)
   return token
 }
 
 /** Codes and refresh tokens work once, so they are deleted as they are read. */
 export function consume(db: Db, token: string, kind: 'code' | 'refresh') {
-  return db.prepare('DELETE FROM tokens WHERE hash = ? AND kind = ? AND expiresAt > ? RETURNING *').get(hash(token), kind, Date.now()) as TokenRow | undefined
+  return db.get('DELETE FROM tokens WHERE hash = ? AND kind = ? AND expiresAt > ? RETURNING *', hash(token), kind, Date.now()) as Promise<TokenRow | undefined>
 }
 
-export function userFor(db: Db, header: string | undefined) {
+export async function userFor(db: Db, header: string | undefined) {
   const token = header?.match(/^Bearer (.+)$/i)?.[1]
   if (!token) return undefined
-  const row = db.prepare(`SELECT users.id, users.name, tokens.scopes, tokens.kind FROM tokens JOIN users ON users.id = tokens.userId
-    WHERE hash = ? AND kind IN ('app', 'access') AND expiresAt > ?`).get(hash(token), Date.now()) as { id: string; name: string; scopes: string; kind: Kind } | undefined
+  const row = await db.get(`SELECT users.id, users.name, tokens.scopes, tokens.kind FROM tokens JOIN users ON users.id = tokens.userId
+    WHERE hash = ? AND kind IN ('app', 'access') AND expiresAt > ?`, hash(token), Date.now()) as { id: string; name: string; scopes: string; kind: Kind } | undefined
   if (!row) throw new ActionError('Your sign-in has expired. Sign in again.', 401)
   return { id: row.id, name: row.name, scopes: row.scopes.split(' ') as Scope[], kind: row.kind } satisfies User & { kind: Kind }
 }
 
-// shortcut: attempt counts live in memory; move them to the database when more than one server runs.
-const failures = new Map<string, { count: number; until: number }>()
-
 export async function checkPassword(db: Db, emailInput: unknown, password: unknown) {
-  const email = String(emailInput ?? '').trim().toLowerCase()
-  const failed = failures.get(email)
-  if (failed && failed.until > Date.now() && failed.count >= 8) throw new ActionError('Too many attempts. Wait 15 minutes.', 429)
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as { id: string; password: string; isAdmin: number } | undefined
+  const email = String(emailInput ?? '').trim().toLowerCase().slice(0, 200)
+  const now = Date.now(), until = now + 15 * 60_000
+  // Counted before the password is checked, so many guesses at once cannot slip past the limit.
+  const tried = await db.get(`INSERT INTO signInFailures AS f VALUES (?, 1, ?) ON CONFLICT (email) DO UPDATE SET
+    count = CASE WHEN f.until < ? THEN 1 ELSE f.count + 1 END,
+    until = CASE WHEN f.until < ? OR f.count < 8 THEN excluded.until ELSE f.until END RETURNING count`, email, until, now, now)
+  if (tried!.count > 8) throw new ActionError('Too many attempts. Wait 15 minutes.', 429)
+  const user = await db.get('SELECT * FROM users WHERE email = ?', email) as { id: string; password: string; isAdmin: number } | undefined
   const [salt, key] = (user?.password ?? `none:${'0'.repeat(128)}`).split(':')
   const matches = timingSafeEqual(await derive(String(password ?? '').slice(0, 200), salt, 64), Buffer.from(key, 'hex'))
-  if (!user || !matches) {
-    if (failures.size > 10_000) failures.clear()
-    failures.set(email, { count: (failed && failed.until > Date.now() ? failed.count : 0) + 1, until: Date.now() + 15 * 60_000 })
-    throw new ActionError('Email or password is wrong.', 401)
-  }
-  failures.delete(email)
+  if (!user || !matches) throw new ActionError('Email or password is wrong.', 401)
+  await db.run('DELETE FROM signInFailures WHERE email = ? OR until < ?', email, now)
   return user
 }
 
@@ -61,37 +58,38 @@ export async function signUp(db: Db, input: Record<string, unknown>) {
   if (!name || name.length > 80) throw new ActionError('Enter your name.')
   const salt = randomBytes(16).toString('hex')
   const stored = `${salt}:${(await derive(password, salt, 64)).toString('hex')}`
-  const result = db.prepare('INSERT OR IGNORE INTO users (id, email, password, name) VALUES (?, ?, ?, ?)').run(randomUUID(), email, stored, name)
-  if (!result.changes) throw new ActionError('An account with this email already exists. Sign in instead.', 409)
+  const added = await db.run('INSERT INTO users (id, email, password, name) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', randomUUID(), email, stored, name)
+  if (!added) throw new ActionError('An account with this email already exists. Sign in instead.', 409)
   return signIn(db, input)
 }
 
 export async function signIn(db: Db, input: Record<string, unknown>) {
   const user = await checkPassword(db, input.email, input.password)
-  return { token: issue(db, 'app', user.id, 'app', user.isAdmin ? ['order', 'kitchen', 'admin'] : ['order', 'kitchen'], appSession) }
+  return { token: await issue(db, 'app', user.id, 'app', user.isAdmin ? ['order', 'kitchen', 'admin'] : ['order', 'kitchen'], appSession) }
 }
 
 /** Orders stay for the kitchen's records, with the buyer's personal details removed. */
 export async function deleteAccount(db: Db, input: Record<string, unknown>) {
   const { id } = await checkPassword(db, input.email, input.password)
-  const open = db.prepare(`SELECT 1 FROM orders JOIN kitchens ON kitchens.id = orders.kitchenId
-    WHERE (buyerId = ? OR ownerId = ?) AND orders.status IN ('placed', 'accepted', 'cooking', 'ready', 'out_for_delivery')`).get(id, id)
-  if (open) throw new ActionError('Finish or cancel your open orders first.', 409)
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    db.prepare('DELETE FROM tokens WHERE userId = ?').run(id)
-    db.prepare('DELETE FROM follows WHERE userId = ? OR kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)').run(id, id)
-    db.prepare('DELETE FROM notifications WHERE userId = ?').run(id)
-    db.prepare('DELETE FROM drafts WHERE userId = ?').run(id)
-    db.prepare(`DELETE FROM photos WHERE id IN (SELECT photoId FROM kitchens WHERE ownerId = ?
-      UNION SELECT dishes.photoId FROM dishes JOIN kitchens ON kitchens.id = dishes.kitchenId WHERE ownerId = ?)`).run(id, id)
-    db.prepare('UPDATE dishes SET photoId = NULL WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)').run(id)
-    db.prepare('UPDATE orders SET deliveryAddress = NULL, note = NULL, allergyNote = NULL WHERE buyerId = ?').run(id)
-    db.prepare(`UPDATE kitchens SET status = 'suspended', photoId = NULL, name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,
-      registrationRef = NULL, hygieneCertificateRef = NULL, insuranceRef = NULL WHERE ownerId = ?`).run(id)
-    db.prepare("UPDATE users SET email = ?, name = 'Deleted user', password = ? WHERE id = ?").run(`deleted-${id}`, `none:${'0'.repeat(128)}`, id)
-    db.exec('COMMIT')
-  } catch (error) { db.exec('ROLLBACK'); throw error }
+  await db.atomically(async db => {
+    // Held first, so no new order can arrive while the account is closing.
+    await db.get('SELECT 1 FROM kitchens WHERE ownerId = ? FOR UPDATE', id)
+    await db.get('SELECT 1 FROM users WHERE id = ? FOR UPDATE', id)
+    const open = await db.get(`SELECT 1 FROM orders JOIN kitchens ON kitchens.id = orders.kitchenId
+      WHERE (buyerId = ? OR ownerId = ?) AND orders.status IN ('placed', 'accepted', 'cooking', 'ready', 'out_for_delivery')`, id, id)
+    if (open) throw new ActionError('Finish or cancel your open orders first.', 409)
+    await db.run('DELETE FROM tokens WHERE userId = ?', id)
+    await db.run('DELETE FROM follows WHERE userId = ? OR kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id, id)
+    await db.run('DELETE FROM notifications WHERE userId = ?', id)
+    await db.run('DELETE FROM drafts WHERE userId = ?', id)
+    await db.run(`DELETE FROM photos WHERE id IN (SELECT photoId FROM kitchens WHERE ownerId = ?
+      UNION SELECT dishes.photoId FROM dishes JOIN kitchens ON kitchens.id = dishes.kitchenId WHERE ownerId = ?)`, id, id)
+    await db.run('UPDATE dishes SET photoId = NULL WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id)
+    await db.run('UPDATE orders SET deliveryAddress = NULL, note = NULL, allergyNote = NULL WHERE buyerId = ?', id)
+    await db.run(`UPDATE kitchens SET status = 'suspended', photoId = NULL, name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,
+      registrationRef = NULL, hygieneCertificateRef = NULL, insuranceRef = NULL WHERE ownerId = ?`, id)
+    await db.run("UPDATE users SET email = ?, name = 'Deleted user', password = ? WHERE id = ?", `deleted-${id}`, `none:${'0'.repeat(128)}`, id)
+  })
   return { deleted: true }
 }
 

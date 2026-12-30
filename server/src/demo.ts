@@ -7,7 +7,7 @@ export const demoPassword = 'demo-kitchen'
 
 /** Sample sellers for local use. Buyer sign-in: buyer@example.com. */
 export async function seedDemo(db: Db, baseUrl: string) {
-  if (db.prepare('SELECT 1 FROM users').get()) return
+  if (await db.get('SELECT 1 FROM users')) return
   const sellers = [
     { email: 'amina@example.com', name: 'Amina', kitchen: { name: "Amina's Weekend Biryani", cuisine: 'Pakistani', about: 'Slow-cooked biryani and curries, made to order at weekends.', postcode: 'E17 7JN', lat: 51.5843, lng: -0.0216, openDays: [0, 6], noticeHours: 18, offersDelivery: true, deliveryRadiusKm: 5, deliveryFeePence: 250, minimumOrderPence: 1000 },
       dishes: [
@@ -23,7 +23,7 @@ export async function seedDemo(db: Db, baseUrl: string) {
   ]
   for (const { email, name, kitchen: { lat, lng, ...kitchen }, dishes } of sellers) {
     await signUp(db, { email, name, password: demoPassword })
-    const { id } = db.prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: string }
+    const { id } = await db.get('SELECT id FROM users WHERE email = ?', email) as { id: string }
     const c: Context = { db, baseUrl, now: () => new Date(), findPostcode: async () => ({ lat, lng }), writeDraft, user: { id, name, scopes: ['order', 'kitchen', 'admin'] as Scope[] } }
     const saved = await runAction('save_kitchen', { ...kitchen, address: '1 Example Street', openFrom: '11:00', openTo: '20:00' }, c) as { id: string }
     for (const { contains, may, detail, ...dish } of dishes as (typeof sellers)[number]['dishes']) {

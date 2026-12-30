@@ -12,11 +12,14 @@ struct BrowseView: View {
     @State private var type: FoodType?
     @State private var diets: Set<String> = []
     @State private var kitchens: [Kitchen]?
+    @State private var nextOffset: Int?
     @State private var onMap = false
     @State private var problem: String?
     @State private var path: [String] = []
 
     private struct Search: Equatable { var postcode: String, query: String, deliveryOnly: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
+
+    private var search: Search { Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, avoid: avoid, type: type, diets: diets) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -39,7 +42,7 @@ struct BrowseView: View {
                     }
                 }
             }
-            .task(id: Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, avoid: avoid, type: type, diets: diets)) {
+            .task(id: search) {
                 try? await Task.sleep(for: .milliseconds(300))
                 if !Task.isCancelled { await load() }
             }
@@ -74,21 +77,24 @@ struct BrowseView: View {
     }
 
     private var list: some View {
-        List(kitchens ?? []) { kitchen in
-            NavigationLink(value: kitchen.id) {
-                VStack(alignment: .leading, spacing: 10) {
-                    let photos = kitchen.dishes.filter { $0.photoUrl != nil }.prefix(3)
-                    if !photos.isEmpty { HStack(spacing: 6) { ForEach(photos) { FoodPicture(url: $0.photoUrl).frame(height: 110) } } }
-                    HStack(alignment: .top, spacing: 14) {
-                        FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 60, height: 60)
-                        VStack(alignment: .leading, spacing: 4) {
-                        Text(kitchen.name).font(.title3.weight(.semibold))
-                        Text(kitchen.dishes.prefix(3).map(\.name).joined(separator: ", ")).lineLimit(2)
-                        Text(kitchen.practical).font(.subheadline).foregroundStyle(.secondary)
+        List {
+            ForEach(kitchens ?? []) { kitchen in
+                NavigationLink(value: kitchen.id) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        let photos = kitchen.dishes.filter { $0.photoUrl != nil }.prefix(3)
+                        if !photos.isEmpty { HStack(spacing: 6) { ForEach(photos) { FoodPicture(url: $0.photoUrl).frame(height: 110) } } }
+                        HStack(alignment: .top, spacing: 14) {
+                            FoodPicture(url: kitchen.photoUrl, type: kitchen.dishes.first?.category).frame(width: 60, height: 60)
+                            VStack(alignment: .leading, spacing: 4) {
+                            Text(kitchen.name).font(.title3.weight(.semibold))
+                            Text(kitchen.dishes.prefix(3).map(\.name).joined(separator: ", ")).lineLimit(2)
+                            Text(kitchen.practical).font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                }.padding(.vertical, 6)
+                    }.padding(.vertical, 6)
+                }
             }
+            if let nextOffset { ActionButton(title: "Show more kitchens", problem: $problem) { await load(from: nextOffset) } }
         }
         .listStyle(.plain)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, cuisine or kitchen")
@@ -112,13 +118,17 @@ struct BrowseView: View {
         }.safeAreaInset(edge: .bottom) { Text("Areas are approximate. You get the address once your order is accepted.").font(.footnote).padding(10).background(.regularMaterial) }
     }
 
-    private func load() async {
+    private func load(from offset: Int = 0) async {
+        let asked = search
         guard !postcode.isEmpty else { return }
         do {
-            var search: [String: Any] = ["postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "avoidAllergens": Array(avoid), "diets": Array(diets)]
-            if let type { search["category"] = type.rawValue }
-            let found: KitchenList = try await session.call("search_kitchens", search)
-            kitchens = found.kitchens
+            var input: [String: Any] = ["offset": offset, "postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "avoidAllergens": Array(avoid), "diets": Array(diets)]
+            if let type { input["category"] = type.rawValue }
+            let found: KitchenList = try await session.call("search_kitchens", input)
+            guard asked == search else { return } // the filters changed while this loaded
+            let shown = offset == 0 ? [] : kitchens ?? []
+            kitchens = shown + found.kitchens.filter { new in !shown.contains { $0.id == new.id } }
+            nextOffset = found.nextOffset
         } catch is CancellationError {} catch let error as URLError where error.code == .cancelled {} catch {
             problem = error.localizedDescription
             if kitchens == nil { typed = postcode; postcode = "" }

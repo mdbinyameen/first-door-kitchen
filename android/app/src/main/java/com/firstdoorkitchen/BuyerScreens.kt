@@ -84,9 +84,18 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     var diets by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
+    var nextOffset by remember { mutableStateOf<Int?>(null) }
+    suspend fun load(offset: Int) {
+        fun filters() = arrayOf("postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
+        val asked = filters()
+        val found = Session.call<KitchenList>("search_kitchens", *asked, "offset" to offset)
+        if (!asked.contentEquals(filters())) return // the filters changed while this loaded
+        kitchens = if (offset == 0) found.kitchens else (kitchens.orEmpty() + found.kitchens).distinctBy { it.id }
+        nextOffset = found.nextOffset
+    }
     Refresh(postcode, query, delivers, avoid, type, diets) {
         delay(300)
-        kitchens = Session.call<KitchenList>("search_kitchens", "postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "avoidAllergens" to avoid, "category" to type, "diets" to diets).kitchens
+        load(0)
     }
     Page {
         item {
@@ -120,6 +129,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             }
             HorizontalDivider()
         }
+        nextOffset?.let { next -> item { Act("Show more kitchens", Modifier.padding(vertical = 14.dp), quiet = true) { load(next) } } }
     }
 }
 

@@ -99,7 +99,7 @@ nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
 
 nonisolated struct Notice: Codable, Identifiable, Hashable, Sendable { var id: String, title: String, body: String, orderId: String?, kitchenId: String?, createdAt: Double }
 
-nonisolated struct KitchenList: Codable, Sendable { var kitchens: [Kitchen] }
+nonisolated struct KitchenList: Codable, Sendable { var kitchens: [Kitchen]; var nextOffset: Int? }
 nonisolated struct OrderList: Codable, Sendable { var orders: [Order] }
 nonisolated struct NoticeList: Codable, Sendable { var notifications: [Notice] }
 nonisolated struct Done: Codable, Sendable { init() {}; init(from decoder: any Decoder) {} }

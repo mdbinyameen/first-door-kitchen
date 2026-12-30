@@ -1,0 +1,9 @@
+# Postgres for local development and tests. Nothing here is a real password.
+services:
+  db:
+    image: postgres:18
+    environment: { POSTGRES_USER: fdk, POSTGRES_PASSWORD: fdk, POSTGRES_DB: fdk }
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["data:/var/lib/postgresql"]
+    healthcheck: { test: [CMD, pg_isready, -U, fdk], interval: 1s, retries: 60 }
+volumes: { data: {} }

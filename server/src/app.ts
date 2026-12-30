@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import * as z from 'zod/v4'
@@ -8,6 +10,7 @@ import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue,
 import { writeDraft as askClaude } from './ai.ts'
 import type { Db } from './db.ts'
 
+const compress = promisify(gzip)
 type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft'] }
 
 async function lookUpPostcode(postcode: string) {
@@ -88,8 +91,8 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
     } }])),
   }
 
-  function authorizeRequest(query: Record<string, any>) {
-    const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(String(query.client_id ?? '')) as { id: string; name: string; redirectUris: string } | undefined
+  async function authorizeRequest(query: Record<string, any>) {
+    const client = await db.get('SELECT * FROM clients WHERE id = ?', String(query.client_id ?? '')) as { id: string; name: string; redirectUris: string } | undefined
     // Checked before anything redirects, so a bad link can never send a code to a stranger.
     if (!client || !JSON.parse(client.redirectUris).includes(query.redirect_uri)) throw new ActionError('This assistant is not registered correctly.')
     if (query.response_type !== 'code' || query.code_challenge_method !== 'S256' || !query.code_challenge) throw new ActionError('This assistant uses an unsupported sign-in method.')
@@ -118,7 +121,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
 
     if (path === '/mcp') {
       let user
-      try { user = userFor(db, req.headers.authorization) } catch {}
+      try { user = await userFor(db, req.headers.authorization) } catch (error) { if (!(error instanceof ActionError)) throw error }
       if (!user) return send(res, 401, { error: 'invalid_token' }, { 'www-authenticate': `Bearer resource_metadata="${resourceUrl}", scope="order kitchen"` })
       // Staff powers stay out of assistants, even with a staff sign-in.
       const limited: User = { id: user.id, name: user.name, scopes: user.scopes.filter(s => s !== 'admin') }
@@ -138,12 +141,12 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
     if (path === '/openapi.json') return send(res, 200, openapi)
     if (path === '/llms.txt') return send(res, 200, `${guide}\n\nMCP server: ${baseUrl}/mcp\nOpenAPI: ${baseUrl}/openapi.json\n`, { 'content-type': 'text/plain; charset=utf-8' })
     if (path.startsWith('/photos/')) {
-      const photo = db.prepare('SELECT data FROM photos WHERE id = ?').get(path.slice(8)) as { data: Uint8Array } | undefined
+      const photo = await db.get('SELECT data FROM photos WHERE id = ?', path.slice(8))
       if (!photo) throw new ActionError('Photo not found.', 404)
       res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=604800, immutable', 'x-content-type-options': 'nosniff' }).end(photo.data)
       return
     }
-    if (path === '/health') return send(res, 200, { ok: true })
+    if (path === '/health') { await db.get('SELECT 1'); return send(res, 200, { ok: true }) }
 
     if (post && path === '/oauth/register') {
       const body = await readBody(req)
@@ -154,12 +157,12 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       }
       if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every(allowed)) return send(res, 400, { error: 'invalid_redirect_uri' })
       const client = { id: randomUUID(), name: String(body.client_name ?? 'An assistant').slice(0, 80) }
-      db.prepare('INSERT INTO clients VALUES (?, ?, ?)').run(client.id, client.name, JSON.stringify(uris))
+      await db.run('INSERT INTO clients VALUES (?, ?, ?)', client.id, client.name, JSON.stringify(uris))
       return send(res, 201, { client_id: client.id, client_name: client.name, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
     }
     if (path === '/oauth/authorize') {
       const query = post ? await readBody(req) : Object.fromEntries(url.searchParams)
-      const client = authorizeRequest(query)
+      const client = await authorizeRequest(query)
       const form = (problem = '') => page('Connect an assistant', `
         <p><strong>${escape(client.name)}</strong> wants to use your First Door Kitchen account. It will return you to <strong>${escape(new URL(query.redirect_uri).host)}</strong>.</p>
         ${problem && `<p class="warn" role="alert">${escape(problem)}</p>`}
@@ -179,29 +182,29 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
         if (error instanceof ActionError) return send(res, error.status, form(error.message))
         throw error
       }
-      const code = issue(db, 'code', user.id, client.id, scopes, 5 * 60_000, { redirectUri: query.redirect_uri, challenge: query.code_challenge })
+      const code = await issue(db, 'code', user.id, client.id, scopes, 5 * 60_000, { redirectUri: query.redirect_uri, challenge: query.code_challenge })
       return redirect(res, query.redirect_uri, { code, ...back })
     }
     if (post && path === '/oauth/token') {
       const body = await readBody(req)
       const code = body.grant_type === 'authorization_code'
-      const grant = code || body.grant_type === 'refresh_token' ? consume(db, String(body.code ?? body.refresh_token ?? ''), code ? 'code' : 'refresh') : undefined
+      const grant = code || body.grant_type === 'refresh_token' ? await consume(db, String(body.code ?? body.refresh_token ?? ''), code ? 'code' : 'refresh') : undefined
       if (!grant || grant.clientId !== body.client_id
         || (code && (grant.redirectUri !== body.redirect_uri || grant.challenge !== challengeFor(String(body.code_verifier ?? ''))))) {
         return send(res, 400, { error: 'invalid_grant' })
       }
       const scopes = grant.scopes.split(' ') as Scope[]
       return send(res, 200, {
-        access_token: issue(db, 'access', grant.userId, grant.clientId, scopes, accessLife), token_type: 'Bearer', expires_in: accessLife / 1000,
-        refresh_token: issue(db, 'refresh', grant.userId, grant.clientId, scopes, 60 * 86400_000), scope: grant.scopes,
+        access_token: await issue(db, 'access', grant.userId, grant.clientId, scopes, accessLife), token_type: 'Bearer', expires_in: accessLife / 1000,
+        refresh_token: await issue(db, 'refresh', grant.userId, grant.clientId, scopes, 60 * 86400_000), scope: grant.scopes,
       })
     }
 
     if (path.startsWith('/pay/')) {
       const payToken = path.slice(5)
       let problem = ''
-      if (post) try { payOrder(context(), payToken) } catch (error) { if (!(error instanceof ActionError)) throw error; problem = error.message }
-      const order = orderForPayment(context(), payToken)
+      if (post) try { await payOrder(context(), payToken) } catch (error) { if (!(error instanceof ActionError)) throw error; problem = error.message }
+      const order = await orderForPayment(context(), payToken)
       const items = order.items.map((i: any) => {
         const listed = (answer: string) => Object.keys(i.allergens).filter(a => i.allergens[a] === answer).join(', ')
         const allergens = [listed('contains') && `Contains ${listed('contains')}.`, listed('may_contain') && `May contain ${listed('may_contain')}.`].filter(Boolean).join(' ')
@@ -223,7 +226,13 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       if (path === '/auth/sign-in') return send(res, 200, await signIn(db, body))
       if (path === '/auth/delete-account') return send(res, 200, await deleteAccount(db, body))
     }
-    if (post && path.startsWith('/api/')) return send(res, 200, await runAction(path.slice(5), await readBody(req, 2_200_000), context(userFor(db, req.headers.authorization))))
+    if (post && path.startsWith('/api/')) {
+      const result = await runAction(path.slice(5), await readBody(req, 2_200_000), context(await userFor(db, req.headers.authorization)))
+      if (!/\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) return send(res, 200, result)
+      const body = await compress(JSON.stringify(result))
+      res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(body)
+      return
+    }
     throw new ActionError('Not found.', 404)
   }
 
