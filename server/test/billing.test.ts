@@ -91,6 +91,19 @@ test('a kitchen cannot go live until it can be paid, and cash needs a saved card
   assert.deepEqual((await ok('get_kitchen', { kitchenId })).accepts, ['online', 'cash'])
 })
 
+test('updates show the current status of each order, not old messages', async () => {
+  const updates = async (token: string) => (await ok('get_updates', {}, token)).updates.map((u: any) => [u.state, u.title, u.label])
+  assert.deepEqual((await updates(seller)).filter((u: any) => u[0] === 'todo'), [['todo', '1 dish without a photo', 'Add']])
+  const order = await place('cash')
+  assert.deepEqual(await updates(buyer), [['todo', '1 × Curry', 'Confirm']])
+  assert.equal((await updates(seller)).some((u: any) => u[1] === '1 × Curry'), false)
+  await openPage(order)
+  assert.deepEqual((await updates(seller)).find((u: any) => u[1] === '1 × Curry'), ['todo', '1 × Curry', 'Accept or decline'])
+  assert.deepEqual(await updates(buyer), [['doing', '1 × Curry', 'Waiting for the kitchen']])
+  await ok('respond_to_order', { orderId: order.id, accept: false }, seller)
+  assert.deepEqual((await updates(seller)).filter((u: any) => u[1] === '1 × Curry'), [['stopped', '1 × Curry', 'Declined']])
+})
+
 test('only a real payment for our own page places an online order, once', async () => {
   const order = await place()
   stripeDown = true; assert.equal((await openPage(order)).status, 409); stripeDown = false

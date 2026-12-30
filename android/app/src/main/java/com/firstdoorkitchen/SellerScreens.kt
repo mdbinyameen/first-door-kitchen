@@ -172,7 +172,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
     val answer: suspend (Boolean) -> Unit = { order = Session.call("respond_to_order", "orderId" to id, "accept" to it, "allergyConfirmed" to allergyConfirmed) }
     Page {
         item {
-            Title(o.statusText)
+            Title(if (o.status == "placed") "Needs your answer" else o.statusText)
             Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", shortTime(o.dueAt))
             o.deliveryAddress?.let { Text(it) }
             o.paidInPerson?.let { Text(if (o.payment == "due") "Collect ${pounds(o.totalPence)} $it" else "Paid $it", fontWeight = FontWeight.Bold) } ?: if (o.payment == "paid") Text("Paid online") else Unit

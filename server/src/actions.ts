@@ -365,13 +365,15 @@ export const payOrder = (c: Context, payToken: string) => atomically(c, async c 
 })
 export async function orderPlaced(c: Context, order: Row, ownerId: string) {
   await update(c.db, 'orders', order.id, { status: 'placed', payment: order.payWith === 'online' ? 'paid' : 'due' })
-  await notify(c, ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${order.dueDay}. Accept or decline it.`, { orderId: order.id })
+  await notify(c, ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${shortDay(order)}. Accept or decline it.`, { orderId: order.id })
 }
 export async function orderForPayment(c: Context, payToken: string) {
   const order = await c.db.get(`${orderRows} WHERE o.payToken = ?`, payToken)
   if (!order) throw new ActionError('Payment link not found.', 404)
   return orderView(c, order, 'buyer')
 }
+
+const shortDay = (order: Row) => new Date(order.dueAt).toLocaleDateString('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short' })
 
 /** What happens to the money when an order ends without the food. */
 const undone = (c: Context, order: Row) => ({
@@ -391,7 +393,7 @@ action('cancel_order', 'order', false, 'Cancel an order before the kitchen accep
     if (!['awaiting_payment', 'placed'].includes(order.status)) throw new ActionError('The kitchen has already accepted this order, so it cannot be cancelled here.')
     await update(c.db, 'orders', order.id, { status: 'cancelled', ...undone(c, order) })
     if (order.status === 'placed') {
-      await notify(c, (await c.db.get('SELECT ownerId FROM kitchens WHERE id = ?', order.kitchenId))!.ownerId, 'Order cancelled', `The order for ${order.dueDay} was cancelled.`, { orderId: order.id })
+      await notify(c, (await c.db.get('SELECT ownerId FROM kitchens WHERE id = ?', order.kitchenId))!.ownerId, 'Order cancelled', `The order for ${shortDay(order)} was cancelled.`, { orderId: order.id })
     }
     return orderView(c, await buyerOrder(c, order.id), 'buyer')
   }))
@@ -405,6 +407,59 @@ action('follow_kitchen', 'order', false, 'Follow or unfollow a kitchen. Follower
 
 action('list_notifications', 'order', true, 'List order updates and last-call alerts, newest first.', {},
   async (_, c) => ({ notifications: await c.db.all('SELECT id, title, body, orderId, kitchenId, createdAt FROM notifications WHERE userId = ? ORDER BY createdAt DESC, seq DESC LIMIT 50', c.user.id) }))
+
+type Update = {
+  id: string; state: 'todo' | 'doing' | 'done' | 'stopped' | 'news'; title: string; label: string
+  /** Where a tap leads. */
+  opens: 'order' | 'kitchenOrder' | 'kitchen' | null
+  orderId: string | null; dueAt: string | null; amountPence: number | null; payWith: PayWith | null; at: number
+}
+const orderStates: Record<string, [Update['state'], string]> = {
+  accepted: ['doing', 'Accepted'], cooking: ['doing', 'Cooking'], ready: ['doing', 'Ready'], out_for_delivery: ['doing', 'On its way'],
+  completed: ['done', 'Completed'], rejected: ['stopped', 'Declined'], cancelled: ['stopped', 'Cancelled'],
+}
+
+action('get_updates', 'order', true, "What needs the signed-in person's attention (todo), what is under way (doing), and what is finished, using each order's current status.", {},
+  async (_, c) => {
+    const now = c.now().getTime(), sells = c.user.scopes.includes('kitchen')
+    const k = sells ? await c.db.get('SELECT * FROM kitchens WHERE ownerId = ?', c.user.id) : undefined
+    const updates: Update[] = []
+    const task = (key: string, title: string, label: string, state: Update['state'] = 'todo') =>
+      updates.push({ id: key, state, title, label, opens: 'kitchen', orderId: null, dueAt: null, amountPence: null, payWith: null, at: now })
+    if (k) {
+      const ways = JSON.parse(k.accepts) as PayWith[]
+      const { dishes, noPhoto } = (await c.db.get('SELECT COUNT(*) dishes, COUNT(*) FILTER (WHERE photoId IS NULL) noPhoto FROM dishes WHERE kitchenId = ? AND active = 1', k.id))!
+      if (k.status === 'suspended') task('status', 'Kitchen suspended', 'Paused', 'stopped')
+      if (k.status === 'pending') task('status', 'Documents', 'Being checked', 'doing')
+      if (k.status === 'draft') task('status', 'Documents', 'Send')
+      if (k.overdue) task('overdue', `${pounds(k.owedPence)} commission`, 'Pay')
+      if (c.payments && ways.includes('online') && !k.stripeReady) task('bank', 'Bank account', 'Connect')
+      if (c.payments && ways.some(way => way !== 'online') && !k.cardId) task('card', 'Card for commission', 'Save')
+      if (!dishes) task('dishes', 'Your first dish', 'Add')
+      if (noPhoto) task('photos', `${noPhoto} ${noPhoto === 1 ? 'dish' : 'dishes'} without a photo`, 'Add')
+    }
+    for (const o of await c.db.all(`${orderRows} WHERE (o.buyerId = ? OR o.kitchenId = ?) AND (o.status != 'awaiting_payment' OR (o.buyerId = ? AND o.payBy > ?))
+      AND NOT (o.status = 'cancelled' AND o.payment = 'unpaid') ORDER BY o.createdAt DESC LIMIT 100`, c.user.id, k?.id ?? null, c.user.id, now)) {
+      const buying = o.buyerId === c.user.id
+      const items = JSON.parse(o.items) as Row[]
+      let [state, label] = orderStates[o.status] ?? ['doing', 'Waiting for the kitchen']
+      if (o.status === 'awaiting_payment') [state, label] = ['todo', o.payWith === 'online' ? 'Pay' : 'Confirm']
+      if (o.status === 'placed' && !buying) [state, label] = ['todo', 'Accept or decline']
+      if (o.status === 'ready' && buying && o.fulfilment === 'pickup') [state, label] = ['todo', 'Collect']
+      if (o.payment === 'refunded') label += ', refunded'
+      updates.push({
+        id: o.id, state, label, title: `${items[0].quantity} × ${items[0].name}${items.length > 1 ? ` + ${items.length - 1} more` : ''}`,
+        opens: buying ? 'order' : 'kitchenOrder', orderId: o.id, dueAt: o.dueAt, amountPence: o.totalPence, payWith: o.payWith, at: o.createdAt,
+      })
+    }
+    // Order messages are left out: the order's own line already says where it stands.
+    for (const n of await c.db.all('SELECT id, title, body, createdAt FROM notifications WHERE userId = ? AND orderId IS NULL ORDER BY createdAt DESC, seq DESC LIMIT 20', c.user.id)) {
+      updates.push({ id: n.id, state: 'news', title: n.title, label: n.body, opens: null, orderId: null, dueAt: null, amountPence: null, payWith: null, at: n.createdAt })
+    }
+    // Next due first for work, newest first for history.
+    const open = updates.filter(u => u.state === 'todo' || u.state === 'doing').sort((a, b) => (a.dueAt ?? '').localeCompare(b.dueAt ?? ''))
+    return { updates: [...open, ...updates.filter(u => !open.includes(u)).sort((a, b) => b.at - a.at)] }
+  })
 
 action('review_order', 'order', false, 'Rate a completed order from 1 to 5.',
   { orderId: id, rating: z.int().min(1).max(5), comment: z.string().trim().max(1000).default('') }, async (input, c) => {
@@ -568,7 +623,7 @@ action('respond_to_order', 'kitchen', false,
     await update(c.db, 'orders', order.id, input.accept ? { status: 'accepted' }
       : { status: 'rejected', ...undone(c, order), reason: input.reason ?? null })
     await notify(c, order.buyerId, input.accept ? 'Order accepted' : 'Order declined',
-      input.accept ? `Your order for ${order.dueDay} is confirmed.` : `The kitchen could not take this order.${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
+      input.accept ? `Your order for ${shortDay(order)} is confirmed.` : `The kitchen could not take this order.${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
     return orderView(c, await kitchenOrder(c, order.id), 'seller')
   }))
 
@@ -638,7 +693,7 @@ action('cancel_accepted_order', 'kitchen', false, 'Cancel an order the kitchen a
     const order = await kitchenOrder(c, input.orderId, hold)
     if (!nextStatus[order.status]) throw new ActionError(`This order is ${order.status}, so it cannot be cancelled.`)
     await update(c.db, 'orders', order.id, { status: 'cancelled', ...undone(c, order), reason: input.reason, ...finished })
-    await notify(c, order.buyerId, 'Order cancelled', `${order.kitchenName} cancelled your order for ${order.dueDay}: ${input.reason}${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
+    await notify(c, order.buyerId, 'Order cancelled', `${order.kitchenName} cancelled your order for ${shortDay(order)}: ${input.reason}${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: order.id })
     return orderView(c, await kitchenOrder(c, order.id), 'seller')
   }))
 
