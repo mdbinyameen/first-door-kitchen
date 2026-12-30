@@ -95,7 +95,8 @@ class MainActivity : ComponentActivity() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var problem by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(*keys) {
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(attempt, *keys) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             do {
                 try { load(); loaded = true } catch (e: ApiException) { if (!loaded) problem = e.message }
@@ -103,7 +104,8 @@ class MainActivity : ComponentActivity() {
             } while (everySeconds != null)
         }
     }
-    Problem(problem) { problem = null }
+    // Nothing is on screen yet, so closing the message tries again instead of leaving a spinner.
+    Problem(problem) { problem = null; if (!loaded) attempt++ }
 }
 
 @Composable fun SignedIn(title: String, content: @Composable () -> Unit) {

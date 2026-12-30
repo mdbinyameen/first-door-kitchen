@@ -4,7 +4,7 @@ A UK marketplace for food cooked by registered home kitchens. Buyers order for p
 
 | Folder | What it is |
 |---|---|
-| `server/` | Rules, app API, payment page, MCP server and `fdk` command line. Node 26, SQLite |
+| `server/` | Rules, app API, payment page, MCP server and `fdk` command line. Node 26, Postgres |
 | `ios/` | iPhone app: SwiftUI, Siri and Shortcuts actions |
 | `android/` | Android app: Jetpack Compose, AppFunctions for Gemini |
 | `scripts/` | Version numbers and Google Play uploads |
@@ -14,7 +14,8 @@ Every feature is one entry in `server/src/actions.ts`. The API, MCP tools, comma
 ## Run it
 
 ```sh
-cd server && npm ci && npm run dev      # http://localhost:8420 with demo data
+cd server && docker compose up -d --wait # Postgres on port 5433, also used by npm test
+npm ci && npm run dev                   # http://localhost:8420 with demo data
 cd ios && xcodegen && open FirstDoorKitchen.xcodeproj
 cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 ```
@@ -68,6 +69,7 @@ gh variable set FDK_API_URL --body https://your-server
 
 ## Before real customers
 
+- Set `DATABASE_URL` to a managed Postgres in the UK. **There are no backups yet.**
 - Payments are a test page and take no money. The server refuses to start with `NODE_ENV=production` until Stripe is connected.
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
 - Sellers type document references. They can't upload the documents, and staff check them by hand.

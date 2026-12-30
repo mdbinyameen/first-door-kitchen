@@ -11,10 +11,16 @@ import { createApp } from '../src/app.ts'
 import { openDb } from '../src/db.ts'
 
 let clock = new Date('2027-01-04T10:00:00Z') // a Monday
-const db = openDb(':memory:')
+// Each run gets its own database, removed at the end.
+const admin = await openDb()
+const name = `fdk_test_${process.pid}`
+await admin.run(`CREATE DATABASE ${name}`)
+const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'); testUrl.pathname = `/${name}`
+// Two connection pools and two servers, as in a real launch.
+const [db, secondDb] = await Promise.all([openDb(testUrl.href), openDb(testUrl.href)])
 const places: Record<string, { lat: number; lng: number }> = { 'E17 7JN': { lat: 51.58431, lng: -0.02162 }, 'E17 9QT': { lat: 51.5902, lng: -0.0101 }, 'M1 1AE': { lat: 53.4774, lng: -2.2309 } }
 let base = ''
-let server: ReturnType<typeof createApp>
+let server: ReturnType<typeof createApp>, second: ReturnType<typeof createApp>
 
 const post = async (path: string, body: unknown, token?: string) => {
   const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) })
@@ -54,16 +60,22 @@ before(async () => {
   const { port } = probe.address() as AddressInfo
   probe.close(); await once(probe, 'close')
   base = `http://127.0.0.1:${port}`
-  server = createApp({ db, baseUrl: base, now: () => clock, findPostcode: async p => places[p], writeDraft: async from => { asked.push(from); return { ...draft, isFood: from.notes !== 'my cat' } } })
-  server.listen(port, '127.0.0.1'); await once(server, 'listening')
+  const app = (db: typeof secondDb) => createApp({ db, baseUrl: base, now: () => clock, findPostcode: async p => places[p], writeDraft: async from => { asked.push(from); return { ...draft, isFood: from.notes !== 'my cat' } } })
+  server = app(db); second = app(secondDb)
+  server.listen(port, '127.0.0.1'); second.listen(0, '127.0.0.1'); await Promise.all([once(server, 'listening'), once(second, 'listening')])
 
   seller = await account('seller'); buyer = await account('buyer'); await account('staff')
-  db.prepare("UPDATE users SET isAdmin = 1 WHERE email = 'staff@example.com'").run()
+  await db.run("UPDATE users SET isAdmin = 1 WHERE email = 'staff@example.com'")
   staff = (await post('/auth/sign-in', { email: 'staff@example.com', password: 'long-enough-1' })).body.token
   kitchenId = (await ok('save_kitchen', kitchen, seller)).id
   dishId = (await ok('save_dish', dish, seller)).id
 })
-after(() => { server.closeAllConnections(); server.close() })
+after(async () => {
+  for (const s of [server, second]) { s.closeAllConnections(); s.close() }
+  await Promise.all([db.close(), secondDb.close()])
+  await admin.run(`DROP DATABASE ${name}`)
+  await admin.close()
+})
 
 const order = (extra = {}) => ({ kitchenId, items: [{ dishId, quantity: 1 }], fulfilment: 'pickup', dueAt: friday, ...extra })
 
@@ -195,7 +207,7 @@ test('deleting an account removes personal details and sign-ins', async () => {
   const token = await account('leaver')
   await post('/auth/delete-account', { email: 'leaver@example.com', password: 'long-enough-1' })
   await fails('list_my_orders', {}, token, /expired/)
-  assert.equal(db.prepare("SELECT 1 FROM users WHERE email = 'leaver@example.com'").get(), undefined)
+  assert.equal(await db.get("SELECT 1 FROM users WHERE email = 'leaver@example.com'"), undefined)
 })
 
 test('photos are cleaned, replaced and removed with the account', async () => {
@@ -262,4 +274,53 @@ test('repeated wrong passwords are slowed down', async () => {
   const wrong = () => post('/auth/sign-in', { email: 'seller@example.com', password: 'nope' })
   for (let i = 0; i < 8; i++) assert.equal((await wrong()).status, 401)
   assert.equal((await wrong()).status, 429)
+})
+
+test('requests on two servers at once cannot oversell, double-answer or skip limits', async () => {
+  const urls = [base, `http://127.0.0.1:${(second.address() as AddressInfo).port}`]
+  const together = (count: number, path: string, body: unknown, token?: string) => Promise.all(Array.from({ length: count }, async (_, i) => {
+    const r = await fetch(urls[i % 2] + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) })
+    return { status: r.status, body: await r.json() as any }
+  }))
+  const won = (results: { status: number }[]) => results.filter(r => r.status === 200).length
+  const rare = await ok('save_dish', { ...dish, name: 'Rare dish', portionsPerDay: 3 }, seller)
+  const orders = await together(20, '/api/place_order', order({ items: [{ dishId: rare.id, quantity: 1 }] }), buyer)
+  assert.equal(won(orders), 3)
+  assert.ok(orders.filter(r => r.status !== 200).every(r => /Only 0/.test(r.body.error)))
+
+  const { id: orderId, paymentUrl } = orders.find(r => r.status === 200)!.body
+  const path = new URL(paymentUrl).pathname
+  await Promise.all(Array.from({ length: 10 }, (_, i) => fetch(urls[i % 2] + path, { method: 'POST' })))
+  assert.equal((await db.all("SELECT 1 FROM notifications WHERE orderId = ? AND title = 'New order'", orderId)).length, 1)
+  assert.equal(won(await together(10, '/api/respond_to_order', { orderId, accept: true }, seller)), 1)
+
+  const other = await account('lastcaller')
+  const theirs = await ok('save_kitchen', kitchen, other)
+  await ok('submit_kitchen_documents', { registrationRef: 'R', hygieneCertificateRef: 'H', insuranceRef: 'I', documentsExpire: '2027-12-01', sellerIsResponsible: true }, other)
+  await ok('review_kitchen', { kitchenId: theirs.id, decision: 'approve', message: 'ok' }, staff)
+  assert.equal(won(await together(10, '/api/send_last_call', { message: 'Hurry' }, other)), 1)
+  assert.equal(won(await together(40, '/api/draft_dish', { notes: 'x' }, other)), 30)
+
+  const guesses = await together(20, '/auth/sign-in', { email: 'lastcaller@example.com', password: 'nope' })
+  assert.equal(guesses.filter(r => r.status === 401).length, 8)
+  assert.equal(guesses.filter(r => r.status === 429).length, 12)
+})
+
+test('search returns the nearest kitchens first, a page at a time, without repeats', async () => {
+  const [{ id: from }] = await db.all('SELECT id FROM kitchens WHERE id = ?', kitchenId)
+  for (let i = 0; i < 45; i++) {
+    await db.run("INSERT INTO users (id, email, password, name) VALUES (?, ?, 'x', 'x')", `far${i}`, `far${i}@example.com`)
+    await db.run(`INSERT INTO kitchens SELECT (jsonb_populate_record(k, jsonb_build_object('id', ?::text, 'ownerId', ?::text, 'lat', 53.4 + ?::float8 / 1000, 'lng', -2.2))).* FROM kitchens k WHERE id = ?`, `far${i}`, `far${i}`, i, from)
+    await db.run(`INSERT INTO dishes (id, kitchenId, name, description, pricePence, ingredients, allergens, allergenDetail, portionsPerDay)
+      SELECT ?, ?, name, description, pricePence, ingredients, allergens, allergenDetail, portionsPerDay FROM dishes WHERE id = ?`, `far${i}`, `far${i}`, dishId)
+  }
+  const seen: any[] = []
+  let offset: number | null = 0, pages = 0
+  while (offset !== null) {
+    const page = await ok('search_kitchens', { lat: 53.4, lng: -2.2, radiusKm: 20, offset })
+    seen.push(...page.kitchens); offset = page.nextOffset; pages++
+  }
+  assert.deepEqual([pages, seen.length, new Set(seen.map(k => k.id)).size], [3, 45, 45])
+  assert.deepEqual(seen.map(k => k.distanceKm), seen.map(k => k.distanceKm).sort((a, b) => a - b))
+  assert.equal((await ok('search_kitchens', { lat: 53.4, lng: -2.2, radiusKm: 1 })).kitchens.every((k: any) => k.distanceKm <= 1), true)
 })

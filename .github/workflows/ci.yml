@@ -21,6 +21,12 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:18
+        env: { POSTGRES_USER: fdk, POSTGRES_PASSWORD: fdk, POSTGRES_DB: fdk }
+        ports: ["5433:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
     defaults: { run: { working-directory: server } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

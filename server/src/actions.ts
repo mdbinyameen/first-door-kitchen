@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes } from 'node:crypto'
 import * as z from 'zod/v4'
 import type { Draft } from './ai.ts'
-import type { Db } from './db.ts'
+import type { Db, Row } from './db.ts'
 import { cleanJpeg } from './photo.ts'
 
 // Every feature is one action here. The app API, the MCP tools, the CLI and openapi.json are all generated from this list.
@@ -21,7 +21,6 @@ export class ActionError extends Error {
   constructor(message: string, status = 400) { super(message); this.status = status }
 }
 
-type Row = Record<string, any>
 type Signed = Context & { user: User }
 export type Action = {
   name: string
@@ -80,28 +79,23 @@ export async function runAction(name: string, input: unknown, context: Context) 
   return found.run(parsed.data, context)
 }
 
-const get = (db: Db, sql: string, ...values: any[]) => db.prepare(sql).get(...values) as Row | undefined
-const all = (db: Db, sql: string, ...values: any[]) => db.prepare(sql).all(...values) as Row[]
-const run = (db: Db, sql: string, ...values: any[]) => db.prepare(sql).run(...values)
-
-function insert(db: Db, table: string, row: Row) {
+async function insert(db: Db, table: string, row: Row) {
   const keys = Object.keys(row)
-  run(db, `INSERT INTO ${table} (${keys}) VALUES (${keys.map(() => '?')})`, ...Object.values(row))
+  await db.run(`INSERT INTO ${table} (${keys}) VALUES (${keys.map(() => '?')})`, ...Object.values(row))
 }
-function update(db: Db, table: string, rowId: string, row: Row) {
-  run(db, `UPDATE ${table} SET ${Object.keys(row).map(k => `${k} = ?`)} WHERE id = ?`, ...Object.values(row), rowId)
+async function update(db: Db, table: string, rowId: string, row: Row) {
+  await db.run(`UPDATE ${table} SET ${Object.keys(row).map(k => `${k} = ?`)} WHERE id = ?`, ...Object.values(row), rowId)
 }
-function atomically<T>(db: Db, work: () => T): T {
-  db.exec('BEGIN IMMEDIATE')
-  try { const result = work(); db.exec('COMMIT'); return result } catch (error) { db.exec('ROLLBACK'); throw error }
-}
+/** Name the inner context `c` too, so nothing inside can reach the database outside the transaction. */
+const atomically = <C extends Context, T>(c: C, work: (c: C) => Promise<T>) => c.db.atomically(db => work({ ...c, db }))
+/** Holds a row until the transaction ends, so two requests or servers cannot act on it at once. */
+const hold = 'FOR NO KEY UPDATE'
 
-function notify(c: Context, userId: string, title: string, body: string, link: { orderId?: string; kitchenId?: string }) {
+const notify = (c: Context, userId: string, title: string, body: string, link: { orderId?: string; kitchenId?: string }) =>
   insert(c.db, 'notifications', {
     id: randomUUID(), userId, title, body,
     orderId: link.orderId ?? null, kitchenId: link.kitchenId ?? null, createdAt: c.now().getTime(),
   })
-}
 
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const rad = Math.PI / 180
@@ -127,10 +121,10 @@ export function londonTime(date: Date) {
 
 const photoUrl = (c: Context, photoId: string | null) => photoId ? `${c.baseUrl}/photos/${photoId}` : null
 // shortcut: photos live in the database; move them to object storage when it passes a few gigabytes.
-function replacePhoto(db: Db, data: Buffer, oldId?: string | null) {
+async function replacePhoto(db: Db, data: Buffer, oldId?: string | null) {
   const photoId = randomUUID()
-  run(db, 'INSERT INTO photos VALUES (?, ?)', photoId, data)
-  if (oldId) run(db, 'DELETE FROM photos WHERE id = ?', oldId)
+  await db.run('INSERT INTO photos VALUES (?, ?)', photoId, data)
+  if (oldId) await db.run('DELETE FROM photos WHERE id = ?', oldId)
   return photoId
 }
 
@@ -139,9 +133,12 @@ const dishView = (c: Context) => (d: Row) => ({
   allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, portionsPerDay: d.portionsPerDay, active: !!d.active,
 })
 
+// A kitchen with what its card shows. The first value is the viewer's id, or null.
+const kitchenRows = `SELECT k.*, r.rating, r.reviewCount, EXISTS (SELECT 1 FROM follows WHERE userId = ? AND kitchenId = k.id) following
+  FROM kitchens k CROSS JOIN LATERAL (SELECT AVG(rating)::float8 rating, COUNT(*) reviewCount FROM reviews WHERE kitchenId = k.id) r`
+
 function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
   const area = approximate(k)
-  const rating = get(c.db, 'SELECT AVG(rating) average, COUNT(*) count FROM reviews WHERE kitchenId = ?', k.id)!
   return {
     id: k.id, name: k.name, photoUrl: photoUrl(c, k.photoId), about: k.about, cuisine: k.cuisine,
     area: k.postcode.split(' ')[0], approximateLocation: area,
@@ -149,51 +146,56 @@ function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
     openDays: JSON.parse(k.openDays), openFrom: k.openFrom, openTo: k.openTo, noticeHours: k.noticeHours,
     offersDelivery: !!k.offersDelivery, deliveryRadiusKm: k.deliveryRadiusKm,
     deliveryFeePence: k.deliveryFeePence, minimumOrderPence: k.minimumOrderPence,
-    documentsProvided: !!k.registrationRef, rating: rating.average, reviewCount: rating.count,
-    following: !!c.user && !!get(c.db, 'SELECT 1 FROM follows WHERE userId = ? AND kitchenId = ?', c.user.id, k.id),
+    documentsProvided: !!k.registrationRef, rating: k.rating as number | null, reviewCount: k.reviewCount as number, following: k.following as boolean,
   }
 }
 
+const orderRows = `SELECT o.*, k.name kitchenName, k.photoId kitchenPhotoId, k.address, k.postcode, k.lat, k.lng, u.name buyerName,
+  EXISTS (SELECT 1 FROM reviews WHERE orderId = o.id) reviewed
+  FROM orders o JOIN kitchens k ON k.id = o.kitchenId JOIN users u ON u.id = o.buyerId`
+
 function orderView(c: Context, o: Row, viewer: 'buyer' | 'seller') {
-  const k = get(c.db, 'SELECT * FROM kitchens WHERE id = ?', o.kitchenId)!
   const accepted = ['accepted', 'cooking', 'ready', 'out_for_delivery'].includes(o.status)
   return {
-    id: o.id, kitchenId: k.id, kitchenName: k.name, kitchenPhotoUrl: photoUrl(c, k.photoId), status: o.status, payment: o.payment,
+    id: o.id, kitchenId: o.kitchenId, kitchenName: o.kitchenName, kitchenPhotoUrl: photoUrl(c, o.kitchenPhotoId), status: o.status, payment: o.payment,
     fulfilment: o.fulfilment, dueAt: o.dueAt, items: JSON.parse(o.items),
     subtotalPence: o.subtotalPence, deliveryFeePence: o.deliveryFeePence, totalPence: o.totalPence,
     note: o.note, allergyNote: o.allergyNote, reason: o.reason,
     paymentUrl: viewer === 'buyer' && o.status === 'awaiting_payment' ? `${c.baseUrl}/pay/${o.payToken}` : null,
     pickup: viewer === 'buyer' && accepted && o.fulfilment === 'pickup'
-      ? { address: `${k.address}, ${k.postcode}`, lat: k.lat, lng: k.lng } : null,
+      ? { address: `${o.address}, ${o.postcode}`, lat: o.lat, lng: o.lng } : null,
     courier: o.status === 'out_for_delivery' && o.courierAt
       ? { lat: o.courierLat, lng: o.courierLng, updatedAt: o.courierAt } : null,
-    buyerName: viewer === 'seller' ? get(c.db, 'SELECT name FROM users WHERE id = ?', o.buyerId)!.name : null,
+    buyerName: viewer === 'seller' ? o.buyerName : null,
     deliveryAddress: o.deliveryAddress,
-    reviewed: !!get(c.db, 'SELECT 1 FROM reviews WHERE orderId = ?', o.id),
+    reviewed: o.reviewed as boolean,
   }
 }
 
-function buyerOrder(c: Signed, orderId: string) {
-  const order = get(c.db, 'SELECT * FROM orders WHERE id = ? AND buyerId = ?', orderId, c.user.id)
+// Pass `hold` when the caller goes on to change what it read.
+async function buyerOrder(c: Signed, orderId: string, lock?: typeof hold) {
+  const order = await c.db.get(`${orderRows} WHERE o.id = ? AND o.buyerId = ? ${lock ? `${lock} OF o` : ''}`, orderId, c.user.id)
   if (!order) throw new ActionError('Order not found.', 404)
   return order
 }
-function myKitchen(c: Signed) {
-  const kitchen = get(c.db, 'SELECT * FROM kitchens WHERE ownerId = ?', c.user.id)
+async function myKitchen(c: Signed, lock?: typeof hold) {
+  const kitchen = await c.db.get(`SELECT * FROM kitchens WHERE ownerId = ? ${lock ?? ''}`, c.user.id)
   if (!kitchen) throw new ActionError('You have no kitchen yet. Create one with save_kitchen.', 404)
   return kitchen
 }
-function kitchenOrder(c: Signed, orderId: string) {
-  const order = get(c.db, "SELECT * FROM orders WHERE id = ? AND kitchenId = ? AND status != 'awaiting_payment'", orderId, myKitchen(c).id)
+async function kitchenOrder(c: Signed, orderId: string, lock?: typeof hold) {
+  const order = await c.db.get(`${orderRows} WHERE o.id = ? AND k.ownerId = ? AND o.status != 'awaiting_payment' ${lock ? `${lock} OF o` : ''}`, orderId, c.user.id)
   if (!order) throw new ActionError('Order not found.', 404)
   return order
 }
-function liveKitchen(c: Context, kitchenId: string) {
-  const today = londonTime(c.now()).day
-  const kitchen = get(c.db, "SELECT * FROM kitchens WHERE id = ? AND status = 'live' AND documentsExpire >= ?", kitchenId, today)
+async function liveKitchen(c: Context, kitchenId: string, lock?: typeof hold) {
+  const kitchen = await c.db.get(`${kitchenRows} WHERE k.id = ? AND k.status = 'live' AND k.documentsExpire >= ? ${lock ? `${lock} OF k` : ''}`,
+    c.user?.id ?? null, kitchenId, londonTime(c.now()).day)
   if (!kitchen) throw new ActionError('Kitchen not found or not taking orders.', 404)
   return kitchen
 }
+
+const pageSize = 20
 
 publicAction('search_kitchens',
   'Find home kitchens near a UK postcode or a latitude/longitude, nearest first: meals, bakery, cakes, chaat and party orders, with vegan, vegetarian and halal filters. Returns matching dishes with allergens and prices in pence. Locations are approximate because sellers cook at home.',
@@ -205,40 +207,57 @@ publicAction('search_kitchens',
     radiusKm: z.number().positive().max(50).default(8),
     deliveryOnly: z.boolean().default(false),
     avoidAllergens: z.array(z.enum(allergenNames)).default([]).describe('Hide dishes the seller marked as containing or possibly containing these'),
+    offset: z.int().min(0).max(1000).default(0).describe(`Results come ${pageSize} at a time. Send nextOffset from the last answer to get more.`),
   },
   async (input, c) => {
     const from = input.postcode ? await c.findPostcode(input.postcode)
       : input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : undefined
     if (!from) throw new ActionError('Give a postcode, or both lat and lng.')
-    const words = input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? []
+    const viewer = c.user?.id ?? null
+    // Every distance comes from the rounded point, never the real address. The box finds candidates quickly and allows for the rounding.
+    // floor(x + 0.5) matches Math.round in approximate(); Postgres round() treats halves differently.
+    const north = input.radiusKm / 110 + 0.01, east = north / Math.cos(Math.min(85, Math.abs(from.lat)) * Math.PI / 180)
+    const near = `SELECT q.*, 12742 * asin(sqrt(least(1, sin(radians(q.aLat - q.fromLat) / 2) ^ 2
+      + cos(radians(q.fromLat)) * cos(radians(q.aLat)) * sin(radians(q.aLng - q.fromLng) / 2) ^ 2))) distance
+      FROM (SELECT id, name, cuisine, offersDelivery, deliveryRadiusKm, floor(lat * 100 + 0.5) / 100 aLat, floor(lng * 100 + 0.5) / 100 aLng, ?::float8 fromLat, ?::float8 fromLng
+        FROM kitchens WHERE status = 'live' AND documentsExpire >= ? AND point(lng, lat) <@ box(point(?, ?), point(?, ?))) q`
+    const nearValues = [from.lat, from.lng, londonTime(c.now()).day, from.lng - east, from.lat - north, from.lng + east, from.lat + north]
+    const matches = `d.active = 1 AND (?::text IS NULL OR d.category = ?) AND d.diets::jsonb @> ?::jsonb AND d.allergens::jsonb @> ?::jsonb
+      AND NOT EXISTS (SELECT 1 FROM unnest(?::text[]) word
+        WHERE strpos(lower(concat_ws(' ', n.name, n.cuisine, d.name, d.description, ?::jsonb ->> d.category, d.diets)), word) = 0)`
+    const matchValues = [
+      input.category ?? null, input.category ?? null, JSON.stringify(input.diets),
+      JSON.stringify(Object.fromEntries(input.avoidAllergens.map(a => [a, 'does_not_contain']))),
+      input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [], JSON.stringify(categories),
+    ]
+    const found = await c.db.all(`WITH n AS (${near}) SELECT n.id FROM n
+      WHERE n.distance <= ? AND (NOT ? OR (n.offersDelivery = 1 AND n.distance <= n.deliveryRadiusKm))
+        AND EXISTS (SELECT 1 FROM dishes d WHERE d.kitchenId = n.id AND ${matches})
+      ORDER BY n.distance, n.id LIMIT ? OFFSET ?`,
+      ...nearValues, input.radiusKm, input.deliveryOnly, ...matchValues, pageSize + 1, input.offset)
+    const ids = found.slice(0, pageSize).map(k => k.id as string)
+    const [kitchens, dishes] = await Promise.all([
+      c.db.all(`${kitchenRows} WHERE k.id = ANY(?)`, viewer, ids),
+      c.db.all(`SELECT d.* FROM dishes d JOIN kitchens n ON n.id = d.kitchenId WHERE n.id = ANY(?) AND ${matches} ORDER BY d.seq`, ids, ...matchValues),
+    ])
     return {
-      // shortcut: scans all live kitchens; add a geographic index at a few thousand kitchens.
-      kitchens: all(c.db, "SELECT * FROM kitchens WHERE status = 'live' AND documentsExpire >= ?", londonTime(c.now()).day)
-        .map(k => {
-          const dishes = all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ? AND active = 1', k.id).map(dishView(c))
-            .filter(d => {
-              const text = `${k.name} ${k.cuisine} ${d.name} ${d.description} ${categories[d.category]} ${d.diets.join(' ')}`.toLowerCase()
-              return words.every(word => text.includes(word))
-            })
-            .filter(d => (!input.category || d.category === input.category) && input.diets.every(diet => d.diets.includes(diet)))
-            .filter(d => input.avoidAllergens.every(a => d.allergens[a] === 'does_not_contain'))
-          return { ...kitchenView(c, k, from), dishes }
-        })
-        .filter(k => k.dishes.length && k.distanceKm! <= input.radiusKm
-          && (!input.deliveryOnly || (k.offersDelivery && k.distanceKm! <= k.deliveryRadiusKm)))
-        .sort((a, b) => a.distanceKm! - b.distanceKm!),
+      kitchens: ids.flatMap(id => {
+        const k = kitchens.find(k => k.id === id)
+        return k ? { ...kitchenView(c, k, from), dishes: dishes.filter(d => d.kitchenId === id).map(dishView(c)) } : []
+      }),
+      nextOffset: found.length > pageSize ? input.offset + pageSize : null,
       allergenWarning: 'Allergen answers come from the seller. Home kitchens carry a cross-contamination risk.',
     }
   })
 
 publicAction('get_kitchen', 'Get one kitchen with its full menu, allergens, opening days (0 = Sunday), notice period and recent reviews.',
   { kitchenId: id },
-  (input, c) => {
-    const k = liveKitchen(c, input.kitchenId)
+  async (input, c) => {
+    const k = await liveKitchen(c, input.kitchenId)
     return {
       ...kitchenView(c, k),
-      dishes: all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ? AND active = 1', k.id).map(dishView(c)),
-      reviews: all(c.db, 'SELECT rating, comment FROM reviews WHERE kitchenId = ? ORDER BY rowid DESC LIMIT 20', k.id),
+      dishes: (await c.db.all('SELECT * FROM dishes WHERE kitchenId = ? AND active = 1 ORDER BY seq', k.id)).map(dishView(c)),
+      reviews: await c.db.all('SELECT rating, comment FROM reviews WHERE kitchenId = ? ORDER BY seq DESC LIMIT 20', k.id),
     }
   })
 
@@ -254,7 +273,7 @@ action('place_order', 'order', false,
     note: text(500).optional(),
   },
   async (input, c) => {
-    const k = liveKitchen(c, input.kitchenId)
+    const k = await liveKitchen(c, input.kitchenId)
     const due = new Date(input.dueAt)
     const local = londonTime(due)
     if (due.getTime() < c.now().getTime() + k.noticeHours * 3600_000) {
@@ -272,15 +291,18 @@ action('place_order', 'order', false,
       if (distanceKm(approximate(k), to) > k.deliveryRadiusKm) throw new ActionError(`${k.name} does not deliver that far.`)
       address = `${input.deliveryAddress}, ${input.deliveryPostcode.toUpperCase()}`
     }
-    return atomically(c.db, () => {
+    return atomically(c, async c => {
+      // One order at a time for each kitchen, so the last portion cannot be sold twice.
+      const k = await liveKitchen(c, input.kitchenId, hold)
       const wanted = new Map<string, number>()
       for (const item of input.items) wanted.set(item.dishId, (wanted.get(item.dishId) ?? 0) + item.quantity)
-      const reserved = all(c.db,
+      const reserved = (await c.db.all(
         `SELECT items FROM orders WHERE kitchenId = ? AND dueDay = ? AND status NOT IN ('rejected', 'cancelled')
          AND (status != 'awaiting_payment' OR createdAt > ?)`, k.id, local.day, c.now().getTime() - payWithinMs,
-      ).flatMap(o => JSON.parse(o.items) as Row[])
+      )).flatMap(o => JSON.parse(o.items) as Row[])
+      const menu = await c.db.all('SELECT * FROM dishes WHERE id = ANY(?) AND kitchenId = ? AND active = 1', [...wanted.keys()], k.id)
       const items = [...wanted].map(([dishId, quantity]) => {
-        const d = get(c.db, 'SELECT * FROM dishes WHERE id = ? AND kitchenId = ? AND active = 1', dishId, k.id)
+        const d = menu.find(d => d.id === dishId)
         if (!d) throw new ActionError('A dish is no longer on the menu.')
         const left = d.portionsPerDay - reserved.filter(r => r.dishId === dishId).reduce((sum, r) => sum + r.quantity, 0)
         if (quantity > left) throw new ActionError(`Only ${Math.max(0, left)} portions of ${d.name} left for that day.`)
@@ -296,85 +318,83 @@ action('place_order', 'order', false,
         deliveryAddress: address, note: input.note ?? null, allergyNote: input.allergyNote ?? null, items: JSON.stringify(items),
         subtotalPence, deliveryFeePence, totalPence: subtotalPence + deliveryFeePence, createdAt: c.now().getTime(),
       }
-      insert(c.db, 'orders', order)
-      return orderView(c, get(c.db, 'SELECT * FROM orders WHERE id = ?', order.id)!, 'buyer')
+      await insert(c.db, 'orders', order)
+      return orderView(c, await buyerOrder(c, order.id), 'buyer')
     })
   })
 
 const payWithinMs = 30 * 60_000
 
 /** Not an action: only the payment page may call this, so an assistant cannot mark its own order as paid. */
-export function payOrder(c: Context, payToken: string) {
-  const order = get(c.db, 'SELECT * FROM orders WHERE payToken = ?', payToken)
+export const payOrder = (c: Context, payToken: string) => atomically(c, async c => {
+  const order = await c.db.get(`SELECT * FROM orders WHERE payToken = ? ${hold}`, payToken)
   if (!order) throw new ActionError('Payment link not found.', 404)
   if (order.payment === 'paid') return
   if (order.status !== 'awaiting_payment' || order.createdAt <= c.now().getTime() - payWithinMs) {
     throw new ActionError('This payment link has expired. Place the order again.', 410)
   }
-  const kitchen = liveKitchen(c, order.kitchenId)
-  atomically(c.db, () => {
-    update(c.db, 'orders', order.id, { status: 'placed', payment: 'paid' })
-    notify(c, kitchen.ownerId, 'New order', `£${(order.totalPence / 100).toFixed(2)} for ${order.dueDay}. Accept or decline it.`, { orderId: order.id })
-  })
-}
-export function orderForPayment(c: Context, payToken: string) {
-  const order = get(c.db, 'SELECT * FROM orders WHERE payToken = ?', payToken)
+  const kitchen = await liveKitchen(c, order.kitchenId)
+  await update(c.db, 'orders', order.id, { status: 'placed', payment: 'paid' })
+  await notify(c, kitchen.ownerId, 'New order', `£${(order.totalPence / 100).toFixed(2)} for ${order.dueDay}. Accept or decline it.`, { orderId: order.id })
+})
+export async function orderForPayment(c: Context, payToken: string) {
+  const order = await c.db.get(`${orderRows} WHERE o.payToken = ?`, payToken)
   if (!order) throw new ActionError('Payment link not found.', 404)
   return orderView(c, order, 'buyer')
 }
 
 action('list_my_orders', 'order', true, "List the signed-in buyer's orders, newest first, with live status.", {},
-  (_, c) => ({ orders: all(c.db, 'SELECT * FROM orders WHERE buyerId = ? ORDER BY createdAt DESC LIMIT 100', c.user.id).map(o => orderView(c, o, 'buyer')) }))
+  async (_, c) => ({ orders: (await c.db.all(`${orderRows} WHERE o.buyerId = ? ORDER BY o.createdAt DESC LIMIT 100`, c.user.id)).map(o => orderView(c, o, 'buyer')) }))
 
 action('get_order', 'order', true, 'Track one order: status, pickup address once accepted, and live delivery position while it is on the way.',
-  { orderId: id }, (input, c) => orderView(c, buyerOrder(c, input.orderId), 'buyer'))
+  { orderId: id }, async (input, c) => orderView(c, await buyerOrder(c, input.orderId), 'buyer'))
 
 action('cancel_order', 'order', false, 'Cancel an order before the kitchen accepts it. A paid order is refunded.',
-  { orderId: id }, (input, c) => {
-    const order = buyerOrder(c, input.orderId)
+  { orderId: id }, (input, c) => atomically(c, async c => {
+    const order = await buyerOrder(c, input.orderId, hold)
     if (!['awaiting_payment', 'placed'].includes(order.status)) throw new ActionError('The kitchen has already accepted this order, so it cannot be cancelled here.')
-    update(c.db, 'orders', order.id, { status: 'cancelled', payment: order.payment === 'paid' ? 'refunded' : 'unpaid' })
+    await update(c.db, 'orders', order.id, { status: 'cancelled', payment: order.payment === 'paid' ? 'refunded' : 'unpaid' })
     if (order.status === 'placed') {
-      notify(c, get(c.db, 'SELECT ownerId FROM kitchens WHERE id = ?', order.kitchenId)!.ownerId, 'Order cancelled', `The order for ${order.dueDay} was cancelled.`, { orderId: order.id })
+      await notify(c, (await c.db.get('SELECT ownerId FROM kitchens WHERE id = ?', order.kitchenId))!.ownerId, 'Order cancelled', `The order for ${order.dueDay} was cancelled.`, { orderId: order.id })
     }
-    return orderView(c, buyerOrder(c, order.id), 'buyer')
-  })
+    return orderView(c, await buyerOrder(c, order.id), 'buyer')
+  }))
 
 action('follow_kitchen', 'order', false, 'Follow or unfollow a kitchen. Followers get its last-call alerts.',
-  { kitchenId: id, follow: z.boolean() }, (input, c) => {
-    if (input.follow) run(c.db, 'INSERT OR IGNORE INTO follows VALUES (?, ?)', c.user.id, liveKitchen(c, input.kitchenId).id)
-    else run(c.db, 'DELETE FROM follows WHERE userId = ? AND kitchenId = ?', c.user.id, input.kitchenId)
+  { kitchenId: id, follow: z.boolean() }, async (input, c) => {
+    if (input.follow) await c.db.run('INSERT INTO follows VALUES (?, ?) ON CONFLICT DO NOTHING', c.user.id, (await liveKitchen(c, input.kitchenId)).id)
+    else await c.db.run('DELETE FROM follows WHERE userId = ? AND kitchenId = ?', c.user.id, input.kitchenId)
     return { following: input.follow }
   })
 
 action('list_notifications', 'order', true, 'List order updates and last-call alerts, newest first.', {},
-  (_, c) => ({ notifications: all(c.db, 'SELECT id, title, body, orderId, kitchenId, createdAt FROM notifications WHERE userId = ? ORDER BY createdAt DESC, rowid DESC LIMIT 50', c.user.id) }))
+  async (_, c) => ({ notifications: await c.db.all('SELECT id, title, body, orderId, kitchenId, createdAt FROM notifications WHERE userId = ? ORDER BY createdAt DESC, seq DESC LIMIT 50', c.user.id) }))
 
 action('review_order', 'order', false, 'Rate a completed order from 1 to 5.',
-  { orderId: id, rating: z.int().min(1).max(5), comment: z.string().trim().max(1000).default('') }, (input, c) => {
-    const order = buyerOrder(c, input.orderId)
+  { orderId: id, rating: z.int().min(1).max(5), comment: z.string().trim().max(1000).default('') }, async (input, c) => {
+    const order = await buyerOrder(c, input.orderId)
     if (order.status !== 'completed') throw new ActionError('You can review an order once it is completed.')
-    if (get(c.db, 'SELECT 1 FROM reviews WHERE orderId = ?', order.id)) throw new ActionError('You already reviewed this order.')
-    insert(c.db, 'reviews', { orderId: order.id, kitchenId: order.kitchenId, rating: input.rating, comment: input.comment })
+    const added = await c.db.run('INSERT INTO reviews (orderId, kitchenId, rating, comment) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', order.id, order.kitchenId, input.rating, input.comment)
+    if (!added) throw new ActionError('You already reviewed this order.')
     return { reviewed: true }
   })
 
 action('report_kitchen', 'order', false, 'Report a food safety, allergen or conduct problem to First Door Kitchen staff.',
-  { kitchenId: id, reason: text(1000) }, (input, c) => {
-    if (!get(c.db, 'SELECT 1 FROM kitchens WHERE id = ?', input.kitchenId)) throw new ActionError('Kitchen not found.', 404)
-    insert(c.db, 'reports', { id: randomUUID(), userId: c.user.id, kitchenId: input.kitchenId, reason: input.reason, createdAt: c.now().getTime() })
+  { kitchenId: id, reason: text(1000) }, async (input, c) => {
+    if (!await c.db.get('SELECT 1 FROM kitchens WHERE id = ?', input.kitchenId)) throw new ActionError('Kitchen not found.', 404)
+    await insert(c.db, 'reports', { id: randomUUID(), userId: c.user.id, kitchenId: input.kitchenId, reason: input.reason, createdAt: c.now().getTime() })
     return { reported: true }
   })
 
 action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status, settings, full menu, order counts and sales.", {},
-  (_, c) => {
-    const k = myKitchen(c)
-    const totals = get(c.db, "SELECT COUNT(*) orderCount, COALESCE(SUM(totalPence), 0) salesPence FROM orders WHERE kitchenId = ? AND status = 'completed'", k.id)!
+  async (_, c) => {
+    const k = await c.db.get(`${kitchenRows} WHERE k.ownerId = ?`, c.user.id, c.user.id) ?? await myKitchen(c)
+    const totals = (await c.db.get("SELECT COUNT(*) orderCount, COALESCE(SUM(totalPence), 0) salesPence FROM orders WHERE kitchenId = ? AND status = 'completed'", k.id))!
     return {
       ...kitchenView(c, k), status: k.status, address: k.address, postcode: k.postcode,
       documentsExpire: k.documentsExpire, orderCount: totals.orderCount, salesPence: totals.salesPence,
-      followerCount: get(c.db, 'SELECT COUNT(*) count FROM follows WHERE kitchenId = ?', k.id)!.count,
-      dishes: all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ?', k.id).map(dishView(c)),
+      followerCount: (await c.db.get('SELECT COUNT(*) count FROM follows WHERE kitchenId = ?', k.id))!.count,
+      dishes: (await c.db.all('SELECT * FROM dishes WHERE kitchenId = ? ORDER BY seq', k.id)).map(dishView(c)),
     }
   })
 
@@ -396,42 +416,44 @@ action('save_kitchen', 'kitchen', false,
       ...input, ...place, postcode: input.postcode.toUpperCase().replace(/\s/g, '').replace(/(...)$/, ' $1'),
       openDays: JSON.stringify([...new Set(input.openDays)]), offersDelivery: Number(input.offersDelivery),
     }
-    atomically(c.db, () => {
-      const existing = get(c.db, 'SELECT * FROM kitchens WHERE ownerId = ?', c.user.id)
-      const all = { ...row, ...(picture && { photoId: replacePhoto(c.db, picture, existing?.photoId) }) }
-      if (!existing) return insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all })
-      const moved = existing.address !== row.address || existing.postcode !== row.postcode
-      update(c.db, 'kitchens', existing.id, moved && existing.status !== 'suspended'
+    return atomically(c, async c => {
+      const existing = await c.db.get(`SELECT * FROM kitchens WHERE ownerId = ? ${hold}`, c.user.id)
+      const all = { ...row, ...(picture && { photoId: await replacePhoto(c.db, picture, existing?.photoId) }) }
+      const moved = existing && (existing.address !== row.address || existing.postcode !== row.postcode)
+      if (!existing) await insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all })
+      else await update(c.db, 'kitchens', existing.id, moved && existing.status !== 'suspended'
         ? { ...all, status: 'draft', registrationRef: null } : all)
+      const saved = await myKitchen(c)
+      return { id: saved.id, status: saved.status }
     })
-    const saved = myKitchen(c)
-    return { id: saved.id, status: saved.status }
   })
 
 action('submit_kitchen_documents', 'kitchen', false,
   'Send council registration, food hygiene certificate and insurance references for checking. The kitchen goes live after staff approve them.',
   { registrationRef: text(100), hygieneCertificateRef: text(100), insuranceRef: text(100), documentsExpire: z.iso.date().describe('Earliest expiry date'),
     sellerIsResponsible: z.literal(true).describe('The seller confirms they are the food business and are responsible for food safety and allergen accuracy') },
-  ({ sellerIsResponsible: _, ...documents }, c) => {
-    const k = myKitchen(c)
+  ({ sellerIsResponsible: _, ...documents }, c) => atomically(c, async c => {
+    const k = await myKitchen(c, hold)
     if (k.status === 'suspended') throw new ActionError('This kitchen is suspended. Contact support.', 403)
     if (documents.documentsExpire <= londonTime(c.now()).day) throw new ActionError('These documents have expired.')
-    update(c.db, 'kitchens', k.id, { ...documents, status: 'pending' })
+    await update(c.db, 'kitchens', k.id, { ...documents, status: 'pending' })
     return { status: 'pending' }
-  })
+  }))
 
 action('draft_dish', 'kitchen', true,
   "Write a draft listing from the seller's photo, their own words, or both. Nothing is saved. Ingredients may be incomplete and allergensToCheck are only reminders: the seller must check the draft and answer every allergen before save_dish.",
   { photo: photo.optional(), notes: text(1000).optional().describe('What the seller says about the dish, including price and portions if they want those filled in') },
   async (input, c) => {
     if (!input.photo && !input.notes) throw new ActionError('Add a photo or a few words about the dish.')
-    myKitchen(c)
+    await myKitchen(c)
     const picture = input.photo && cleanJpeg(Buffer.from(input.photo, 'base64'))
-    // Each draft costs money, so one account cannot run up the bill.
-    if (get(c.db, 'SELECT COUNT(*) count FROM drafts WHERE userId = ? AND createdAt > ?', c.user.id, c.now().getTime() - 86400_000)!.count >= 30) {
-      throw new ActionError('You have used writing help 30 times today. You can fill in the form yourself.', 429)
-    }
-    insert(c.db, 'drafts', { userId: c.user.id, createdAt: c.now().getTime() })
+    await atomically(c, async c => {
+      await c.db.get(`SELECT 1 FROM users WHERE id = ? ${hold}`, c.user.id)
+      // Each draft costs money, so one account cannot run up the bill.
+      const used = await c.db.get('SELECT COUNT(*) count FROM drafts WHERE userId = ? AND createdAt > ?', c.user.id, c.now().getTime() - 86400_000)
+      if (used!.count >= 30) throw new ActionError('You have used writing help 30 times today. You can fill in the form yourself.', 429)
+      await insert(c.db, 'drafts', { userId: c.user.id, createdAt: c.now().getTime() })
+    })
     const { isFood, ...draft } = await c.writeDraft({ photo: picture || undefined, notes: input.notes })
     if (!isFood) throw new ActionError("That doesn't look like food. Try another photo.")
     const within = (value: number | null, min: number, max: number) => value !== null && value >= min && value <= max ? value : null
@@ -453,8 +475,8 @@ action('save_dish', 'kitchen', false,
     noAllergensConfirmed: z.boolean().default(false).describe('Must be true when every answer is does_not_contain'),
     portionsPerDay: z.int().min(1).max(1000),
   },
-  ({ dishId, noAllergensConfirmed, photo, ...input }, c) => {
-    const k = myKitchen(c)
+  async ({ dishId, noAllergensConfirmed, photo, ...input }, c) => {
+    const k = await myKitchen(c)
     for (const diet of input.diets) {
       const clash = animalAllergens[diet].find(a => input.allergens[a] === 'contains')
       if (clash) throw new ActionError(`A ${diet} dish can't contain ${clash}. Change the label or the allergen answer.`)
@@ -469,101 +491,99 @@ action('save_dish', 'kitchen', false,
       throw new ActionError('Confirm that this dish contains none of the 14 allergens (noAllergensConfirmed).')
     }
     const savedId = dishId ?? randomUUID()
-    atomically(c.db, () => {
-      const existing = dishId && get(c.db, 'SELECT photoId FROM dishes WHERE id = ? AND kitchenId = ?', dishId, k.id)
+    return atomically(c, async c => {
+      const existing = dishId && await c.db.get(`SELECT photoId FROM dishes WHERE id = ? AND kitchenId = ? ${hold}`, dishId, k.id)
       if (dishId && !existing) throw new ActionError('Dish not found.', 404)
       const row = {
         ...input, allergens: JSON.stringify(input.allergens), diets: JSON.stringify([...labels]),
-        ...(picture && { photoId: replacePhoto(c.db, picture, existing ? existing.photoId : null) }),
+        ...(picture && { photoId: await replacePhoto(c.db, picture, existing ? existing.photoId : null) }),
       }
-      if (existing) update(c.db, 'dishes', savedId, row)
-      else insert(c.db, 'dishes', { id: savedId, kitchenId: k.id, ...row })
+      if (existing) await update(c.db, 'dishes', savedId, row)
+      else await insert(c.db, 'dishes', { id: savedId, kitchenId: k.id, ...row })
+      return dishView(c)((await c.db.get('SELECT * FROM dishes WHERE id = ?', savedId))!)
     })
-    return dishView(c)(get(c.db, 'SELECT * FROM dishes WHERE id = ?', savedId)!)
   })
 
-action('set_dish_active', 'kitchen', false, 'Show or hide a dish on the menu.', { dishId: id, active: z.boolean() }, (input, c) => {
-  const changed = run(c.db, 'UPDATE dishes SET active = ? WHERE id = ? AND kitchenId = ?', Number(input.active), input.dishId, myKitchen(c).id)
-  if (!changed.changes) throw new ActionError('Dish not found.', 404)
+action('set_dish_active', 'kitchen', false, 'Show or hide a dish on the menu.', { dishId: id, active: z.boolean() }, async (input, c) => {
+  const changed = await c.db.run('UPDATE dishes SET active = ? WHERE id = ? AND kitchenId = ?', Number(input.active), input.dishId, (await myKitchen(c)).id)
+  if (!changed) throw new ActionError('Dish not found.', 404)
   return { active: input.active }
 })
 
 action('list_kitchen_orders', 'kitchen', true, "List paid orders for the seller's kitchen, soonest first, including allergy notes.",
-  { includeFinished: z.boolean().default(false) }, (input, c) => ({
-    orders: all(c.db, `SELECT * FROM orders WHERE kitchenId = ? AND status != 'awaiting_payment' AND NOT (status = 'cancelled' AND payment = 'unpaid')
-      ${input.includeFinished ? '' : "AND status NOT IN ('completed', 'rejected', 'cancelled')"} ORDER BY dueAt LIMIT 200`, myKitchen(c).id)
+  { includeFinished: z.boolean().default(false) }, async (input, c) => ({
+    orders: (await c.db.all(`${orderRows} WHERE o.kitchenId = ? AND o.status != 'awaiting_payment' AND NOT (o.status = 'cancelled' AND o.payment = 'unpaid')
+      ${input.includeFinished ? '' : "AND o.status NOT IN ('completed', 'rejected', 'cancelled')"} ORDER BY o.dueAt LIMIT 200`, (await myKitchen(c)).id))
       .map(o => orderView(c, o, 'seller')),
   }))
 
 action('respond_to_order', 'kitchen', false,
   'Accept or decline a new order. Declining refunds the buyer. If the order has an allergyNote, the seller must read it and confirm they can meet it (allergyConfirmed).',
-  { orderId: id, accept: z.boolean(), allergyConfirmed: z.boolean().default(false), reason: text(300).optional() }, (input, c) => {
-    const order = kitchenOrder(c, input.orderId)
+  { orderId: id, accept: z.boolean(), allergyConfirmed: z.boolean().default(false), reason: text(300).optional() }, (input, c) => atomically(c, async c => {
+    const order = await kitchenOrder(c, input.orderId, hold)
     if (order.status !== 'placed') throw new ActionError('This order was already answered.')
     if (input.accept && order.allergyNote && !input.allergyConfirmed) {
       throw new ActionError(`The buyer has an allergy: "${order.allergyNote}". Confirm you can meet it, or decline.`)
     }
-    update(c.db, 'orders', order.id, input.accept ? { status: 'accepted' }
+    await update(c.db, 'orders', order.id, input.accept ? { status: 'accepted' }
       : { status: 'rejected', payment: 'refunded', reason: input.reason ?? null })
-    notify(c, order.buyerId, input.accept ? 'Order accepted' : 'Order declined',
+    await notify(c, order.buyerId, input.accept ? 'Order accepted' : 'Order declined',
       input.accept ? `Your order for ${order.dueDay} is confirmed.` : 'The kitchen could not take this order. You will be refunded.', { orderId: order.id })
-    return orderView(c, kitchenOrder(c, order.id), 'seller')
-  })
+    return orderView(c, await kitchenOrder(c, order.id), 'seller')
+  }))
 
 const nextStatus: Record<string, string[]> = {
   accepted: ['cooking'], cooking: ['ready'], ready: ['out_for_delivery', 'completed'], out_for_delivery: ['completed'],
 }
 action('update_order_status', 'kitchen', false, 'Move an accepted order forward: cooking, ready, out_for_delivery (delivery orders only), completed.',
-  { orderId: id, status: z.enum(['cooking', 'ready', 'out_for_delivery', 'completed']) }, (input, c) => {
-    const order = kitchenOrder(c, input.orderId)
+  { orderId: id, status: z.enum(['cooking', 'ready', 'out_for_delivery', 'completed']) }, (input, c) => atomically(c, async c => {
+    const order = await kitchenOrder(c, input.orderId, hold)
     const allowed = (nextStatus[order.status] ?? []).filter(s => s !== (order.fulfilment === 'pickup' ? 'out_for_delivery' : order.status === 'ready' ? 'completed' : ''))
     if (!allowed.includes(input.status)) throw new ActionError(`This order is ${order.status}. Next step: ${allowed.join(' or ') || 'none'}.`)
-    update(c.db, 'orders', order.id, input.status === 'completed'
+    await update(c.db, 'orders', order.id, input.status === 'completed'
       ? { status: 'completed', courierLat: null, courierLng: null, courierAt: null } : { status: input.status })
     const messages = {
       cooking: 'Your food is being cooked.', ready: order.fulfilment === 'pickup' ? 'Your order is ready to collect.' : 'Your order is packed.',
       out_for_delivery: 'Your order is on its way.', completed: 'Enjoy your meal. You can leave a review.',
     }
-    notify(c, order.buyerId, 'Order update', messages[input.status], { orderId: order.id })
-    return orderView(c, kitchenOrder(c, order.id), 'seller')
-  })
+    await notify(c, order.buyerId, 'Order update', messages[input.status], { orderId: order.id })
+    return orderView(c, await kitchenOrder(c, order.id), 'seller')
+  }))
 
 action('share_delivery_location', 'kitchen', false, "Send the seller's current position to the buyer while an order is out for delivery.",
-  { orderId: id, lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }, (input, c) => {
-    const order = kitchenOrder(c, input.orderId)
+  { orderId: id, lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }, (input, c) => atomically(c, async c => {
+    const order = await kitchenOrder(c, input.orderId, hold)
     if (order.status !== 'out_for_delivery') throw new ActionError('Location is only shared while an order is out for delivery.')
-    update(c.db, 'orders', order.id, { courierLat: input.lat, courierLng: input.lng, courierAt: c.now().toISOString() })
+    await update(c.db, 'orders', order.id, { courierLat: input.lat, courierLng: input.lng, courierAt: c.now().toISOString() })
     return { shared: true }
-  })
+  }))
 
 action('send_last_call', 'kitchen', false, 'Alert followers that ordering closes soon. Limited to one every 24 hours.',
-  { message: text(200) }, (input, c) => {
-    const k = liveKitchen(c, myKitchen(c).id)
-    if (get(c.db, 'SELECT 1 FROM lastCalls WHERE kitchenId = ? AND sentAt > ?', k.id, c.now().getTime() - 86400_000)) {
+  { message: text(200) }, (input, c) => atomically(c, async c => {
+    const k = await liveKitchen(c, (await myKitchen(c)).id, hold)
+    if (await c.db.get('SELECT 1 FROM lastCalls WHERE kitchenId = ? AND sentAt > ?', k.id, c.now().getTime() - 86400_000)) {
       throw new ActionError('You can send one last call every 24 hours.', 429)
     }
-    return atomically(c.db, () => {
-      insert(c.db, 'lastCalls', { kitchenId: k.id, sentAt: c.now().getTime() })
-      const followers = all(c.db, 'SELECT userId FROM follows WHERE kitchenId = ?', k.id)
-      for (const f of followers) notify(c, f.userId, `Last call from ${k.name}`, input.message, { kitchenId: k.id })
-      return { sentTo: followers.length }
-    })
-  })
+    await insert(c.db, 'lastCalls', { kitchenId: k.id, sentAt: c.now().getTime() })
+    const sentTo = await c.db.run(`INSERT INTO notifications (id, userId, title, body, kitchenId, createdAt)
+      SELECT gen_random_uuid()::text, userId, ?, ?, kitchenId, ? FROM follows WHERE kitchenId = ?`, `Last call from ${k.name}`, input.message, c.now().getTime(), k.id)
+    return { sentTo }
+  }))
 
-action('list_kitchens_for_review', 'admin', true, 'Staff: list kitchens waiting for a document check, and all buyer reports.', {}, (_, c) => ({
-  kitchens: all(c.db, "SELECT id, name, address, postcode, registrationRef, hygieneCertificateRef, insuranceRef, documentsExpire FROM kitchens WHERE status = 'pending'"),
-  reports: all(c.db, 'SELECT * FROM reports ORDER BY createdAt DESC LIMIT 200'),
+action('list_kitchens_for_review', 'admin', true, 'Staff: list kitchens waiting for a document check, and all buyer reports.', {}, async (_, c) => ({
+  kitchens: await c.db.all("SELECT id, name, address, postcode, registrationRef, hygieneCertificateRef, insuranceRef, documentsExpire FROM kitchens WHERE status = 'pending' ORDER BY name"),
+  reports: await c.db.all('SELECT * FROM reports ORDER BY createdAt DESC LIMIT 200'),
 }))
 
 action('review_kitchen', 'admin', false, 'Staff: approve a pending kitchen, send it back, or suspend one.',
-  { kitchenId: id, decision: z.enum(['approve', 'return', 'suspend']), message: text(500) }, (input, c) => {
-    const k = get(c.db, 'SELECT * FROM kitchens WHERE id = ?', input.kitchenId)
+  { kitchenId: id, decision: z.enum(['approve', 'return', 'suspend']), message: text(500) }, (input, c) => atomically(c, async c => {
+    const k = await c.db.get(`SELECT * FROM kitchens WHERE id = ? ${hold}`, input.kitchenId)
     if (!k) throw new ActionError('Kitchen not found.', 404)
     if (input.decision === 'approve' && (k.status === 'draft' || k.status === 'live' || !k.registrationRef)) {
       throw new ActionError('Only a kitchen with submitted documents can be approved.')
     }
     const status = { approve: 'live', return: 'draft', suspend: 'suspended' }[input.decision]
-    update(c.db, 'kitchens', k.id, { status })
-    notify(c, k.ownerId, { live: 'Your kitchen is live', draft: 'Documents need changes', suspended: 'Kitchen suspended' }[status]!, input.message, { kitchenId: k.id })
+    await update(c.db, 'kitchens', k.id, { status })
+    await notify(c, k.ownerId, { live: 'Your kitchen is live', draft: 'Documents need changes', suspended: 'Kitchen suspended' }[status]!, input.message, { kitchenId: k.id })
     return { status }
-  })
+  }))

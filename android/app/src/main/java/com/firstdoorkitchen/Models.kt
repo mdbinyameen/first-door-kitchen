@@ -128,6 +128,6 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
 }
 
 @Serializable data class Notice(val id: String, val title: String, val body: String)
-@Serializable data class KitchenList(val kitchens: List<Kitchen>)
+@Serializable data class KitchenList(val kitchens: List<Kitchen>, val nextOffset: Int? = null)
 @Serializable data class OrderList(val orders: List<Order>)
 @Serializable data class NoticeList(val notifications: List<Notice>)

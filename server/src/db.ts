@@ -1,73 +1,127 @@
-import { DatabaseSync } from 'node:sqlite'
+import pg from 'pg'
 
-// shortcut: one SQLite file on one server; move to Postgres when a second server instance is needed.
-export function openDb(path: string) {
-  const db = new DatabaseSync(path)
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL,
-      name TEXT NOT NULL, isAdmin INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS tokens (
-      hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
-      clientId TEXT NOT NULL, scopes TEXT NOT NULL, expiresAt INTEGER NOT NULL,
-      redirectUri TEXT, challenge TEXT
-    );
-    CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirectUris TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS kitchens (
-      id TEXT PRIMARY KEY, ownerId TEXT UNIQUE NOT NULL REFERENCES users(id),
-      name TEXT NOT NULL, about TEXT NOT NULL, cuisine TEXT NOT NULL,
-      address TEXT NOT NULL, postcode TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
-      status TEXT NOT NULL DEFAULT 'draft',
-      registrationRef TEXT, hygieneCertificateRef TEXT, insuranceRef TEXT, documentsExpire TEXT,
-      openDays TEXT NOT NULL, openFrom TEXT NOT NULL, openTo TEXT NOT NULL, noticeHours INTEGER NOT NULL,
-      offersDelivery INTEGER NOT NULL, deliveryRadiusKm REAL NOT NULL,
-      deliveryFeePence INTEGER NOT NULL, minimumOrderPence INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS dishes (
-      id TEXT PRIMARY KEY, kitchenId TEXT NOT NULL REFERENCES kitchens(id),
-      name TEXT NOT NULL, description TEXT NOT NULL, pricePence INTEGER NOT NULL,
-      ingredients TEXT NOT NULL, allergens TEXT NOT NULL, allergenDetail TEXT NOT NULL,
-      portionsPerDay INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
-    );
-    CREATE TABLE IF NOT EXISTS orders (
-      id TEXT PRIMARY KEY, buyerId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
-      status TEXT NOT NULL, payment TEXT NOT NULL, payToken TEXT UNIQUE NOT NULL,
-      fulfilment TEXT NOT NULL, dueAt TEXT NOT NULL, dueDay TEXT NOT NULL,
-      deliveryAddress TEXT, note TEXT, allergyNote TEXT, items TEXT NOT NULL,
-      subtotalPence INTEGER NOT NULL, deliveryFeePence INTEGER NOT NULL, totalPence INTEGER NOT NULL,
-      reason TEXT, courierLat REAL, courierLng REAL, courierAt TEXT, createdAt INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS ordersByDay ON orders(kitchenId, dueDay);
-    CREATE TABLE IF NOT EXISTS follows (
-      userId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
-      PRIMARY KEY (userId, kitchenId)
-    );
-    CREATE TABLE IF NOT EXISTS lastCalls (kitchenId TEXT NOT NULL REFERENCES kitchens(id), sentAt INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS notifications (
-      id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, body TEXT NOT NULL,
-      orderId TEXT, kitchenId TEXT, createdAt INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS reviews (
-      orderId TEXT PRIMARY KEY REFERENCES orders(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
-      rating INTEGER NOT NULL, comment TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS reports (
-      id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
-      reason TEXT NOT NULL, createdAt INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, data BLOB NOT NULL);
-    CREATE TABLE IF NOT EXISTS drafts (userId TEXT NOT NULL REFERENCES users(id), createdAt INTEGER NOT NULL);
-  `)
-  // Columns added after the first release, so older databases gain them too.
-  for (const [table, column, type] of [
-    ['kitchens', 'photoId', 'TEXT'], ['dishes', 'photoId', 'TEXT'],
-    ['dishes', 'category', "TEXT NOT NULL DEFAULT 'meals'"], ['dishes', 'diets', "TEXT NOT NULL DEFAULT '[]'"],
-  ]) {
-    if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+// Counts and millisecond times are bigint in Postgres. All of ours fit in a JavaScript number.
+pg.types.setTypeParser(pg.types.builtins.INT8, Number)
+
+export type Row = Record<string, any>
+export type Db = {
+  get: (sql: string, ...values: unknown[]) => Promise<Row | undefined>
+  all: (sql: string, ...values: unknown[]) => Promise<Row[]>
+  /** Returns how many rows changed. */
+  run: (sql: string, ...values: unknown[]) => Promise<number>
+  /** Everything inside must use the `tx` it is given, or it would run outside the transaction. */
+  atomically: <T>(work: (tx: Db) => Promise<T>) => Promise<T>
+  close: () => Promise<void>
+}
+
+/** Column names are camelCase, which Postgres only keeps when quoted. Values are always `?`, never part of the text. */
+function prepare(sql: string) {
+  let n = 0
+  return sql.replace(/'[^']*'|\b[a-z]+[A-Z]\w*/g, m => m.startsWith("'") ? m : `"${m}"`).replace(/\?/g, () => `$${++n}`)
+}
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL,
+    name TEXT NOT NULL, isAdmin INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS signInFailures (email TEXT PRIMARY KEY, count INTEGER NOT NULL, until BIGINT NOT NULL);
+  CREATE TABLE IF NOT EXISTS tokens (
+    hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
+    clientId TEXT NOT NULL, scopes TEXT NOT NULL, expiresAt BIGINT NOT NULL,
+    redirectUri TEXT, challenge TEXT
+  );
+  CREATE INDEX IF NOT EXISTS tokensByUser ON tokens(userId);
+  CREATE INDEX IF NOT EXISTS tokensByExpiry ON tokens(expiresAt);
+  CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirectUris TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS kitchens (
+    id TEXT PRIMARY KEY, ownerId TEXT UNIQUE NOT NULL REFERENCES users(id), photoId TEXT,
+    name TEXT NOT NULL, about TEXT NOT NULL, cuisine TEXT NOT NULL,
+    address TEXT NOT NULL, postcode TEXT NOT NULL, lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    registrationRef TEXT, hygieneCertificateRef TEXT, insuranceRef TEXT, documentsExpire TEXT,
+    openDays TEXT NOT NULL, openFrom TEXT NOT NULL, openTo TEXT NOT NULL, noticeHours INTEGER NOT NULL,
+    offersDelivery INTEGER NOT NULL, deliveryRadiusKm DOUBLE PRECISION NOT NULL,
+    deliveryFeePence INTEGER NOT NULL, minimumOrderPence INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS liveKitchensByPlace ON kitchens USING gist (point(lng, lat)) WHERE status = 'live';
+  CREATE TABLE IF NOT EXISTS dishes (
+    id TEXT PRIMARY KEY, seq BIGINT GENERATED ALWAYS AS IDENTITY, kitchenId TEXT NOT NULL REFERENCES kitchens(id), photoId TEXT,
+    name TEXT NOT NULL, description TEXT NOT NULL, pricePence INTEGER NOT NULL,
+    category TEXT NOT NULL DEFAULT 'meals', diets TEXT NOT NULL DEFAULT '[]',
+    ingredients TEXT NOT NULL, allergens TEXT NOT NULL, allergenDetail TEXT NOT NULL,
+    portionsPerDay INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS dishesByKitchen ON dishes(kitchenId);
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY, buyerId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
+    status TEXT NOT NULL, payment TEXT NOT NULL, payToken TEXT UNIQUE NOT NULL,
+    fulfilment TEXT NOT NULL, dueAt TEXT NOT NULL, dueDay TEXT NOT NULL,
+    deliveryAddress TEXT, note TEXT, allergyNote TEXT, items TEXT NOT NULL,
+    subtotalPence INTEGER NOT NULL, deliveryFeePence INTEGER NOT NULL, totalPence INTEGER NOT NULL,
+    reason TEXT, courierLat DOUBLE PRECISION, courierLng DOUBLE PRECISION, courierAt TEXT, createdAt BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ordersByDay ON orders(kitchenId, dueDay);
+  CREATE INDEX IF NOT EXISTS ordersByBuyer ON orders(buyerId, createdAt);
+  CREATE TABLE IF NOT EXISTS follows (
+    userId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
+    PRIMARY KEY (userId, kitchenId)
+  );
+  CREATE INDEX IF NOT EXISTS followsByKitchen ON follows(kitchenId);
+  CREATE TABLE IF NOT EXISTS lastCalls (kitchenId TEXT NOT NULL REFERENCES kitchens(id), sentAt BIGINT NOT NULL);
+  CREATE INDEX IF NOT EXISTS lastCallsByKitchen ON lastCalls(kitchenId, sentAt);
+  CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY, seq BIGINT GENERATED ALWAYS AS IDENTITY, userId TEXT NOT NULL REFERENCES users(id),
+    title TEXT NOT NULL, body TEXT NOT NULL, orderId TEXT, kitchenId TEXT, createdAt BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS notificationsByUser ON notifications(userId, createdAt);
+  CREATE TABLE IF NOT EXISTS reviews (
+    orderId TEXT PRIMARY KEY REFERENCES orders(id), seq BIGINT GENERATED ALWAYS AS IDENTITY,
+    kitchenId TEXT NOT NULL REFERENCES kitchens(id), rating INTEGER NOT NULL, comment TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS reviewsByKitchen ON reviews(kitchenId);
+  CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
+    reason TEXT NOT NULL, createdAt BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, data BYTEA NOT NULL);
+  CREATE TABLE IF NOT EXISTS drafts (userId TEXT NOT NULL REFERENCES users(id), createdAt BIGINT NOT NULL);
+  CREATE INDEX IF NOT EXISTS draftsByUser ON drafts(userId, createdAt);
+`
+
+function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {
+  const query = (sql: string, values: unknown[]) => client.query(prepare(sql), values)
+  return {
+    get: async (sql, ...values) => (await query(sql, values)).rows[0],
+    all: async (sql, ...values) => (await query(sql, values)).rows,
+    run: async (sql, ...values) => (await query(sql, values)).rowCount ?? 0,
+    atomically, close,
   }
+}
+
+export async function openDb(connectionString = process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'): Promise<Db> {
+  // Small hosted databases allow about 20 connections, and two servers share them.
+  const pool = new pg.Pool({ connectionString, max: 8, connectionTimeoutMillis: 5000 })
+  pool.on('error', error => console.error('Database connection lost:', error.message))
+  const db = connect(pool, async work => {
+    const client = await pool.connect()
+    let broken: Error | undefined
+    try {
+      await client.query('BEGIN')
+      // A nested call joins the same transaction.
+      const tx = connect(client, inner => inner(tx), async () => {})
+      const result = await work(tx)
+      await client.query('COMMIT')
+      return result
+    } catch (error) {
+      await client.query('ROLLBACK').catch(e => { broken = e })
+      throw error
+    } finally { client.release(broken) }
+  }, () => pool.end())
+  // shortcut: this only adds missing tables. Use numbered migrations before the first change to a table that holds real data.
+  await db.atomically(async tx => {
+    await tx.run('SELECT pg_advisory_xact_lock(8420)') // two servers may start together
+    await tx.run(schema)
+  })
   return db
 }
-export type Db = ReturnType<typeof openDb>
