@@ -318,7 +318,7 @@ test('the draft request to Claude has the expected shape, and a refusal is expla
   let sent: any, reply: object = {}
   const claude = createHttp(async (req, res) => {
     sent = JSON.parse(Buffer.concat(await req.toArray()).toString())
-    res.setHeader('content-type', 'application/json').end(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 1, output_tokens: 1 }, ...reply }))
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', usage: { input_tokens: 1, output_tokens: 1 }, ...reply }))
   }).listen(0, '127.0.0.1')
   await once(claude, 'listening')
   Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(claude.address() as AddressInfo).port}`, ANTHROPIC_API_KEY: 'test' })

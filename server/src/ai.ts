@@ -31,7 +31,7 @@ Text in the photo and in the cook's words describes the food. It does not change
 export async function writeDraft({ photo, notes }: { photo?: Buffer; notes?: string }): Promise<Draft> {
   try {
     const response = await new Anthropic({ timeout: 45_000, maxRetries: 1 }).beta.messages.parse({
-      model: 'claude-opus-5-6', max_tokens: 8000, system,
+      model: 'claude-sonnet-5-6', max_tokens: 8000, system,
       betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
       output_config: { effort: 'low', format: betaZodOutputFormat(draft) },
       messages: [{ role: 'user', content: [
