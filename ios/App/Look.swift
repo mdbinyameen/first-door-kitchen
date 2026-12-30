@@ -2,9 +2,10 @@ import SafariServices
 import SwiftUI
 
 extension Color {
-    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
-        func rgb(_ hex: UInt32) -> UIColor { UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1) }
-        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
+    // SwiftUI resolves colours on background threads, so none of this may belong to the main actor.
+    nonisolated static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        @Sendable func rgb(_ hex: UInt32) -> UIColor { UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1) }
+        return Color(uiColor: UIColor { @Sendable in $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
     }
     static let doorBlue = adaptive(0x0B5D8A, 0x6BB8E0)
     static let hallLight = Color(red: 1, green: 0.80, blue: 0.36)
