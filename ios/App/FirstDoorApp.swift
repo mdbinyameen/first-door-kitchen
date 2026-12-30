@@ -5,7 +5,7 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             TabView {
-                Tab("Nearby", systemImage: "door.left.hand.closed") { BrowseView() }
+                Tab("Nearby", systemImage: "fork.knife") { BrowseView() }
                 Tab("Orders", systemImage: "bag") { SignedIn("See your orders") { OrdersView() } }
                 Tab("My kitchen", systemImage: "frying.pan") { SignedIn("Sell from your kitchen") { SellerView() } }
                 Tab("Account", systemImage: "person") { SignedIn("Your account") { AccountView() } }

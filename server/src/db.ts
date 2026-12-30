@@ -58,7 +58,16 @@ export function openDb(path: string) {
       id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
       reason TEXT NOT NULL, createdAt INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, data BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS drafts (userId TEXT NOT NULL REFERENCES users(id), createdAt INTEGER NOT NULL);
   `)
+  // Columns added after the first release, so older databases gain them too.
+  for (const [table, column, type] of [
+    ['kitchens', 'photoId', 'TEXT'], ['dishes', 'photoId', 'TEXT'],
+    ['dishes', 'category', "TEXT NOT NULL DEFAULT 'meals'"], ['dishes', 'diets', "TEXT NOT NULL DEFAULT '[]'"],
+  ]) {
+    if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+  }
   return db
 }
 export type Db = ReturnType<typeof openDb>

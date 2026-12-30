@@ -19,9 +19,16 @@ cd ios && xcodegen && open FirstDoorKitchen.xcodeproj
 cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 ```
 
-Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller). Search near `E17 7JN`.
+Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller), `priya@example.com` (seller). Search near `E17 7JN`.
 
 Staff approve sellers from the command line. Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review` and `fdk review_kitchen`.
+
+## Photos and writing help
+
+- Kitchens and dishes have photos. Each phone improves light, colour and background itself. It never redraws the food. The server removes location and other hidden details.
+- "Write the listing for me" sends the photo and the seller's words to Claude (`server/src/ai.ts`) and fills in a draft. The seller confirms the ingredients and answers all 14 allergens. Drafts are limited to 30 a day for each account.
+- The server needs Claude API access for this: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. Set a monthly spend limit in the Claude Console. Without access, sellers are told to fill in the form themselves.
+- Vegan, vegetarian and halal labels are the seller's own claim. The server rejects a label that contradicts an allergen answer, but nobody checks halal certificates yet.
 
 ## Assistants
 
@@ -63,7 +70,8 @@ gh variable set FDK_API_URL --body https://your-server
 
 - Payments are a test page and take no money. The server refuses to start with `NODE_ENV=production` until Stripe is connected.
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
-- Sellers type document references. There is no photo upload, and staff check them by hand.
+- Sellers type document references. They can't upload the documents, and staff check them by hand.
+- Nobody checks food photos before they appear. Buyers can report a kitchen.
 - Email addresses are not verified, and there is no password reset.
 - Reports to HMRC, terms, a privacy policy and platform liability need professional advice.
 

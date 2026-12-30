@@ -11,7 +11,7 @@ struct OrdersView: View {
             List(orders ?? []) { order in
                 NavigationLink(value: order.id) {
                     HStack(spacing: 16) {
-                        DoorView(kitchenId: order.kitchenId, open: order.progress).frame(width: 44)
+                        FoodPicture(url: order.kitchenPhotoUrl).frame(width: 60, height: 60)
                         VStack(alignment: .leading) {
                             Text(order.kitchenName).font(.headline)
                             Text(order.statusText)
@@ -49,14 +49,15 @@ struct OrderView: View {
         List {
             if let order {
                 Section {
-                    HStack(alignment: .bottom, spacing: 24) {
-                        DoorView(kitchenId: order.kitchenId, open: order.progress).frame(width: 120).animation(.easeInOut(duration: 0.6), value: order.progress)
+                    HStack(spacing: 16) {
+                        FoodPicture(url: order.kitchenPhotoUrl).frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(order.statusText).font(.title.bold())
                             Text(order.kitchenName)
                             Text(order.due, format: .dateTime.weekday(.wide).day().month().hour().minute())
                         }
                     }.accessibilityElement(children: .combine)
+                    if order.progress > 0 { ProgressView(value: order.progress).animation(.easeInOut(duration: 0.6), value: order.progress).accessibilityHidden(true) }
                     if let reason = order.reason { Text("From the kitchen: \(reason)") }
                     if order.payment == "refunded" { Text("Your payment is being refunded.") }
                     if let link = PaymentLink(order) { Button("Pay \(pounds(order.totalPence))") { payment = link }.buttonStyle(.borderedProminent) }

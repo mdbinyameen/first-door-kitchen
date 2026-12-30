@@ -7,9 +7,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -24,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -89,7 +92,10 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
         items(k.dishes.size, { k.dishes[it].id }) {
             val dish = k.dishes[it]
             Column(Modifier.padding(vertical = 6.dp)) {
-                Line(dish.name, if (dish.active) pounds(dish.pricePence) else "Hidden")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FoodPicture(dish.photoUrl, Modifier.size(44.dp), dish.category)
+                    Line(dish.name, if (dish.active) pounds(dish.pricePence) else "Hidden")
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton({ form = "dish:${dish.id}" }) { Text("Edit") }
                     Act(if (dish.active) "Hide" else "Show", Modifier.weight(1f, false), quiet = true) { Session.run("set_dish_active", "dishId" to dish.id, "active" to !dish.active); load() }
@@ -148,6 +154,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
 }
 
 @Composable private fun KitchenForm(k: Kitchen?, done: () -> Unit) {
+    var photo by remember { mutableStateOf<ByteArray?>(null) }
     var name by rememberSaveable { mutableStateOf(k?.name.orEmpty()) }
     var cuisine by rememberSaveable { mutableStateOf(k?.cuisine.orEmpty()) }
     var about by rememberSaveable { mutableStateOf(k?.about.orEmpty()) }
@@ -165,6 +172,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
         item {
             TextButton(done) { Text("Back") }
             Title("Kitchen settings")
+            PhotoField("Kitchen picture", k?.photoUrl, photo) { photo = it }
             Field("Kitchen name", name) { name = it }; Field("Type of food", cuisine) { cuisine = it }; Field("About your cooking", about, lines = 3) { about = it }
             Field("Address", address) { address = it }; Field("Postcode", postcode) { postcode = it.uppercase() }
             Quiet("Buyers see only your rough area until you accept their order. Moving needs a new document check.")
@@ -180,7 +188,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
                 Session.run(
                     "save_kitchen", "name" to name, "about" to about, "cuisine" to cuisine, "address" to address, "postcode" to postcode, "openDays" to days,
                     "openFrom" to from, "openTo" to to, "noticeHours" to notice, "offersDelivery" to delivers, "deliveryRadiusKm" to if (delivers) radius else 0,
-                    "deliveryFeePence" to if (delivers) pence(fee) else 0, "minimumOrderPence" to pence(minimum),
+                    "deliveryFeePence" to if (delivers) pence(fee) else 0, "minimumOrderPence" to pence(minimum), "photo" to photo?.base64(),
                 )
                 done()
             }
@@ -212,6 +220,13 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
 }
 
 @Composable private fun DishForm(dish: Dish?, done: () -> Unit) {
+    var photo by remember { mutableStateOf<ByteArray?>(null) }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var type by rememberSaveable { mutableStateOf(dish?.category ?: "meals") }
+    var diets by rememberSaveable { mutableStateOf(dish?.diets ?: emptyList()) }
+    var hints by rememberSaveable { mutableStateOf(emptyMap<String, String>()) }
+    var questions by rememberSaveable { mutableStateOf<List<String>?>(null) } // Null until there is a draft.
+    var listingChecked by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf(dish?.name.orEmpty()) }
     var about by rememberSaveable { mutableStateOf(dish?.description.orEmpty()) }
     var cost by rememberSaveable { mutableStateOf(dish?.let { price(it.pricePence) }.orEmpty()) }
@@ -226,17 +241,41 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
         item {
             TextButton(done) { Text("Back") }
             Title(if (dish == null) "Add a dish" else "Edit dish")
+            PhotoField("Dish photo", dish?.photoUrl, photo) { photo = it }
+            Heading("Quick start")
+            Field("What it is, the price and how many you make", notes, lines = 2) { notes = it }
+            Act("Write the listing for me", enabled = photo != null || notes.isNotBlank()) {
+                val made = Session.call<Listing>("draft_dish", "photo" to photo?.base64(), "notes" to notes.trim().ifEmpty { null })
+                name = made.name; about = made.description; ingredients = made.ingredients; type = made.category; diets = made.diets
+                made.pricePence?.let { cost = price(it) }; made.portionsPerDay?.let { portions = it }
+                answers = emptyMap(); noneConfirmed = false; listingChecked = false
+                hints = made.allergensToCheck.associate { it.allergen to it.reason }; questions = made.questions
+            }
+            Quiet("Your photo and words go to Claude, an AI service, which drafts the form below. You check it, and you answer the allergens.")
+            Heading("Details")
             Field("Dish name", name) { name = it }; Field("Description", about, lines = 2) { about = it }
             Field("Price in pounds", cost, keyboard = KeyboardType.Decimal) { cost = it }
             Counter("$portions portions a day", portions, 1..1000) { portions = it }
             // A changed recipe makes the old allergen answers unreliable, so they are cleared.
             Field("All ingredients", ingredients, lines = 3) { if (it != ingredients) { ingredients = it; answers = emptyMap(); noneConfirmed = false } }
+            questions?.let { asked ->
+                asked.forEach { Text(it, Modifier.padding(vertical = 4.dp)) }
+                Toggle("The ingredients above are complete and correct", listingChecked) { listingChecked = it }
+            }
+            Heading("Food type")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { foodTypes.forEach { (key, emoji, label) -> FilterChip(type == key, { type = key }, { Text("$emoji $label") }) } }
+            Heading("Suitable for")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                dietNames.forEach { diet -> FilterChip(diet in diets, { diets = if (diet in diets) diets - diet else diets + diet }, { Text(diet.capital()) }) }
+            }
+            Quiet("Buyers filter by these. Only choose what you can stand behind.")
             Heading("Allergens")
             Quiet(if (unanswered > 0) "$unanswered still to answer." else "Name each cereal and nut below, for example wheat or almond.")
         }
         items(allergenNames.size, { allergenNames[it] }) {
             val allergen = allergenNames[it]
-            Text(allergen.replaceFirstChar(Char::uppercase), Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
+            Text(allergen.capital(), Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium)
+            hints[allergen]?.let { Quiet("Check: $it") }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("contains" to "Contains", "may_contain" to "May contain", "does_not_contain" to "None").forEach { (value, label) ->
                     FilterChip(answers[allergen] == value, { answers = answers + (allergen to value) }, { Text(label) })
@@ -246,10 +285,11 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
         item {
             Field("Which cereals or nuts?", detail) { detail = it }
             if (allClear) Toggle("I've checked: this dish has none of the 14 allergens", noneConfirmed) { noneConfirmed = it }
-            Act("Save dish", enabled = unanswered == 0 && (!allClear || noneConfirmed)) {
+            Act("Save dish", enabled = unanswered == 0 && (!allClear || noneConfirmed) && (questions == null || listingChecked)) {
                 Session.run(
                     "save_dish", "dishId" to dish?.id, "name" to name, "description" to about, "pricePence" to pence(cost), "ingredients" to ingredients,
                     "allergens" to answers, "allergenDetail" to detail, "noAllergensConfirmed" to noneConfirmed, "portionsPerDay" to portions,
+                    "category" to type, "diets" to diets, "photo" to photo?.base64(),
                 )
                 done()
             }

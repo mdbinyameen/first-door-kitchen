@@ -37,10 +37,27 @@ fun allergenSummary(answers: Map<String, String>, detail: String): String {
 
 @Serializable data class Point(val lat: Double, val lng: Double)
 
+val foodTypes = listOf(
+    Triple("meals", "🍛", "Meals"), Triple("bakery", "🥐", "Bakery"), Triple("cakes", "🎂", "Cakes and pastries"),
+    Triple("chaat", "🥟", "Chaat and snacks"), Triple("party", "🎉", "Party orders"),
+)
+val dietNames = listOf("vegetarian", "vegan", "halal")
+fun String.capital(): String = replaceFirstChar(Char::uppercase)
+
+/** A draft the seller checks. It never contains allergen answers. */
+@Serializable data class Listing(
+    val name: String, val description: String, val ingredients: String, val category: String, val diets: List<String>,
+    val pricePence: Int? = null, val portionsPerDay: Int? = null, val allergensToCheck: List<AllergenHint>, val questions: List<String>,
+)
+@Serializable data class AllergenHint(val allergen: String, val reason: String)
+
 @Serializable data class Dish(
     val id: String, val name: String, val description: String, val pricePence: Int, val ingredients: String,
     val allergens: Map<String, String>, val allergenDetail: String, val portionsPerDay: Int, val active: Boolean,
-)
+    val photoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(),
+) {
+    val dietText: String get() = diets.filterNot { it == "vegetarian" && "vegan" in diets }.joinToString().capital()
+}
 
 @Serializable data class Review(val rating: Int, val comment: String)
 
@@ -51,7 +68,7 @@ fun allergenSummary(answers: Map<String, String>, detail: String): String {
     val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
-    val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0,
+    val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null,
 ) {
     val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
     val practical: String get() = listOfNotNull(
@@ -82,11 +99,11 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
     val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val fulfilment: String, val dueAt: String,
     val items: List<OrderItem>, val deliveryFeePence: Int, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
     val reason: String? = null, val paymentUrl: String? = null, val pickup: Pickup? = null, val courier: Courier? = null,
-    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean,
+    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val kitchenPhotoUrl: String? = null,
 ) {
     val isOpen: Boolean get() = status !in setOf("completed", "rejected", "cancelled")
 
-    /** How far the front door has swung open, 0 to 1. */
+    /** How far along the order is, 0 to 1. */
     val progress: Float get() = when (status) {
         "placed" -> .1f; "accepted" -> .25f; "cooking" -> .5f; "ready" -> .8f; "out_for_delivery" -> .9f; "completed" -> 1f; else -> 0f
     }

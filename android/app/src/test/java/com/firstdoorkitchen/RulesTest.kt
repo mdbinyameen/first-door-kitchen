@@ -14,6 +14,13 @@ class RulesTest {
         assertEquals("Contains milk. May contain nuts. Almond", allergenSummary(none + mapOf("milk" to "contains", "nuts" to "may_contain"), "Almond"))
     }
 
+    @Test fun lightFixBrightensDarkPhotosWithinLimits() {
+        val (gain, offset) = lightFix(IntArray(100) { 20 + it })
+        assertEquals(1.5f, gain)
+        assertEquals(-31.5f, offset)
+        assertTrue(lightFix(IntArray(256) { it }).first < 1.05f)
+    }
+
     @Test fun firstSlotRespectsNoticeAndOpeningDays() {
         val kitchen = Kitchen("k", "", "", "", "", openDays = listOf(6), openFrom = "11:00", openTo = "20:00", noticeHours = 24, offersDelivery = false,
             deliveryRadiusKm = 0.0, deliveryFeePence = 0, minimumOrderPence = 0, reviewCount = 0, following = false, dishes = emptyList())

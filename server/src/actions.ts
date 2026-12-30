@@ -1,6 +1,8 @@
 import { randomUUID, randomBytes } from 'node:crypto'
 import * as z from 'zod/v4'
+import type { Draft } from './ai.ts'
 import type { Db } from './db.ts'
+import { cleanJpeg } from './photo.ts'
 
 // Every feature is one action here. The app API, the MCP tools, the CLI and openapi.json are all generated from this list.
 
@@ -12,6 +14,7 @@ export type Context = {
   baseUrl: string
   now: () => Date
   findPostcode: (postcode: string) => Promise<{ lat: number; lng: number }>
+  writeDraft: (from: { photo?: Buffer; notes?: string }) => Promise<Draft>
 }
 export class ActionError extends Error {
   status: number
@@ -52,6 +55,14 @@ const allergenAnswer = z.enum(['contains', 'may_contain', 'does_not_contain'])
 const allergens = z.strictObject(
   Object.fromEntries(allergenNames.map(name => [name, allergenAnswer])) as Record<(typeof allergenNames)[number], typeof allergenAnswer>,
 )
+
+export const categories = {
+  meals: 'Meals', bakery: 'Bakery', cakes: 'Cakes and pastries', chaat: 'Chaat and snacks', party: 'Party orders',
+} as const
+type Category = keyof typeof categories
+const category = z.enum(Object.keys(categories) as Category[])
+export const diets = ['vegetarian', 'vegan', 'halal'] as const
+const photo = z.string().max(2_000_000).describe('A JPEG photo as base64, up to 1.5 MB. Location and other hidden details are removed. Leave out to keep the current photo.')
 
 const id = z.string().min(1).max(64)
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour time, for example 17:30')
@@ -114,8 +125,17 @@ export function londonTime(date: Date) {
   }
 }
 
-const dishView = (d: Row) => ({
-  id: d.id, name: d.name, description: d.description, pricePence: d.pricePence, ingredients: d.ingredients,
+const photoUrl = (c: Context, photoId: string | null) => photoId ? `${c.baseUrl}/photos/${photoId}` : null
+// shortcut: photos live in the database; move them to object storage when it passes a few gigabytes.
+function replacePhoto(db: Db, data: Buffer, oldId?: string | null) {
+  const photoId = randomUUID()
+  run(db, 'INSERT INTO photos VALUES (?, ?)', photoId, data)
+  if (oldId) run(db, 'DELETE FROM photos WHERE id = ?', oldId)
+  return photoId
+}
+
+const dishView = (c: Context) => (d: Row) => ({
+  id: d.id, name: d.name, photoUrl: photoUrl(c, d.photoId), category: d.category as Category, diets: JSON.parse(d.diets) as string[], description: d.description, pricePence: d.pricePence, ingredients: d.ingredients,
   allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, portionsPerDay: d.portionsPerDay, active: !!d.active,
 })
 
@@ -123,7 +143,7 @@ function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
   const area = approximate(k)
   const rating = get(c.db, 'SELECT AVG(rating) average, COUNT(*) count FROM reviews WHERE kitchenId = ?', k.id)!
   return {
-    id: k.id, name: k.name, about: k.about, cuisine: k.cuisine,
+    id: k.id, name: k.name, photoUrl: photoUrl(c, k.photoId), about: k.about, cuisine: k.cuisine,
     area: k.postcode.split(' ')[0], approximateLocation: area,
     distanceKm: from ? Math.round(distanceKm(from, area) * 10) / 10 : null,
     openDays: JSON.parse(k.openDays), openFrom: k.openFrom, openTo: k.openTo, noticeHours: k.noticeHours,
@@ -138,7 +158,7 @@ function orderView(c: Context, o: Row, viewer: 'buyer' | 'seller') {
   const k = get(c.db, 'SELECT * FROM kitchens WHERE id = ?', o.kitchenId)!
   const accepted = ['accepted', 'cooking', 'ready', 'out_for_delivery'].includes(o.status)
   return {
-    id: o.id, kitchenId: k.id, kitchenName: k.name, status: o.status, payment: o.payment,
+    id: o.id, kitchenId: k.id, kitchenName: k.name, kitchenPhotoUrl: photoUrl(c, k.photoId), status: o.status, payment: o.payment,
     fulfilment: o.fulfilment, dueAt: o.dueAt, items: JSON.parse(o.items),
     subtotalPence: o.subtotalPence, deliveryFeePence: o.deliveryFeePence, totalPence: o.totalPence,
     note: o.note, allergyNote: o.allergyNote, reason: o.reason,
@@ -176,10 +196,12 @@ function liveKitchen(c: Context, kitchenId: string) {
 }
 
 publicAction('search_kitchens',
-  'Find home kitchens near a UK postcode or a latitude/longitude, nearest first. Returns matching dishes with allergens and prices in pence. Locations are approximate because sellers cook at home.',
+  'Find home kitchens near a UK postcode or a latitude/longitude, nearest first: meals, bakery, cakes, chaat and party orders, with vegan, vegetarian and halal filters. Returns matching dishes with allergens and prices in pence. Locations are approximate because sellers cook at home.',
   {
     postcode: z.string().max(10).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(),
-    query: z.string().max(100).optional().describe('Dish, cuisine or kitchen name'),
+    query: z.string().max(100).optional().describe('Words to find in the dish, cuisine or kitchen, for example "halal biryani"'),
+    category: category.optional().describe(Object.entries(categories).map(([key, label]) => `${key} = ${label}`).join(', ')),
+    diets: z.array(z.enum(diets)).default([]).describe('Only dishes the seller labels with all of these'),
     radiusKm: z.number().positive().max(50).default(8),
     deliveryOnly: z.boolean().default(false),
     avoidAllergens: z.array(z.enum(allergenNames)).default([]).describe('Hide dishes the seller marked as containing or possibly containing these'),
@@ -188,14 +210,17 @@ publicAction('search_kitchens',
     const from = input.postcode ? await c.findPostcode(input.postcode)
       : input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : undefined
     if (!from) throw new ActionError('Give a postcode, or both lat and lng.')
-    const words = input.query?.toLowerCase()
+    const words = input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? []
     return {
       // shortcut: scans all live kitchens; add a geographic index at a few thousand kitchens.
       kitchens: all(c.db, "SELECT * FROM kitchens WHERE status = 'live' AND documentsExpire >= ?", londonTime(c.now()).day)
         .map(k => {
-          const kitchenMatches = !words || `${k.name} ${k.cuisine}`.toLowerCase().includes(words)
-          const dishes = all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ? AND active = 1', k.id).map(dishView)
-            .filter(d => kitchenMatches || `${d.name} ${d.description}`.toLowerCase().includes(words!))
+          const dishes = all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ? AND active = 1', k.id).map(dishView(c))
+            .filter(d => {
+              const text = `${k.name} ${k.cuisine} ${d.name} ${d.description} ${categories[d.category]} ${d.diets.join(' ')}`.toLowerCase()
+              return words.every(word => text.includes(word))
+            })
+            .filter(d => (!input.category || d.category === input.category) && input.diets.every(diet => d.diets.includes(diet)))
             .filter(d => input.avoidAllergens.every(a => d.allergens[a] === 'does_not_contain'))
           return { ...kitchenView(c, k, from), dishes }
         })
@@ -212,7 +237,7 @@ publicAction('get_kitchen', 'Get one kitchen with its full menu, allergens, open
     const k = liveKitchen(c, input.kitchenId)
     return {
       ...kitchenView(c, k),
-      dishes: all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ? AND active = 1', k.id).map(dishView),
+      dishes: all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ? AND active = 1', k.id).map(dishView(c)),
       reviews: all(c.db, 'SELECT rating, comment FROM reviews WHERE kitchenId = ? ORDER BY rowid DESC LIMIT 20', k.id),
     }
   })
@@ -260,7 +285,7 @@ action('place_order', 'order', false,
         const left = d.portionsPerDay - reserved.filter(r => r.dishId === dishId).reduce((sum, r) => sum + r.quantity, 0)
         if (quantity > left) throw new ActionError(`Only ${Math.max(0, left)} portions of ${d.name} left for that day.`)
         // Copied, so later menu edits never change what this buyer was shown.
-        return { dishId, name: d.name, quantity, pricePence: d.pricePence, ingredients: d.ingredients, allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail }
+        return { dishId, name: d.name, quantity, pricePence: d.pricePence, ingredients: d.ingredients, allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, diets: JSON.parse(d.diets) }
       })
       const subtotalPence = items.reduce((sum, i) => sum + i.pricePence * i.quantity, 0)
       if (subtotalPence < k.minimumOrderPence) throw new ActionError(`Minimum order is £${(k.minimumOrderPence / 100).toFixed(2)}.`)
@@ -349,34 +374,36 @@ action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status,
       ...kitchenView(c, k), status: k.status, address: k.address, postcode: k.postcode,
       documentsExpire: k.documentsExpire, orderCount: totals.orderCount, salesPence: totals.salesPence,
       followerCount: get(c.db, 'SELECT COUNT(*) count FROM follows WHERE kitchenId = ?', k.id)!.count,
-      dishes: all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ?', k.id).map(dishView),
+      dishes: all(c.db, 'SELECT * FROM dishes WHERE kitchenId = ?', k.id).map(dishView(c)),
     }
   })
 
 action('save_kitchen', 'kitchen', false,
   'Create or replace the seller\'s kitchen settings. For weekend-only sellers use openDays [0,6]; for party orders set a long noticeHours and a minimum order. Changing the address needs a new document check.',
   {
-    name: text(80), about: text(1000), cuisine: text(60), address: text(200), postcode: z.string().max(10),
+    photo: photo.optional(), name: text(80), about: text(1000), cuisine: text(60), address: text(200), postcode: z.string().max(10),
     openDays: z.array(z.int().min(0).max(6)).min(1).max(7).describe('0 = Sunday to 6 = Saturday'),
     openFrom: time, openTo: time, noticeHours: z.int().min(0).max(720),
     offersDelivery: z.boolean(), deliveryRadiusKm: z.number().min(0).max(30).default(0),
     deliveryFeePence: z.int().min(0).max(5000).default(0), minimumOrderPence: z.int().min(0).max(100000).default(0),
   },
-  async (input, c) => {
+  async ({ photo, ...input }, c) => {
     if (input.openFrom >= input.openTo) throw new ActionError('openTo must be later than openFrom.')
     if (input.offersDelivery && input.deliveryRadiusKm <= 0) throw new ActionError('Set a delivery radius.')
+    const picture = photo && cleanJpeg(Buffer.from(photo, 'base64'))
     const place = await c.findPostcode(input.postcode)
     const row = {
       ...input, ...place, postcode: input.postcode.toUpperCase().replace(/\s/g, '').replace(/(...)$/, ' $1'),
       openDays: JSON.stringify([...new Set(input.openDays)]), offersDelivery: Number(input.offersDelivery),
     }
-    const existing = get(c.db, 'SELECT * FROM kitchens WHERE ownerId = ?', c.user.id)
-    if (!existing) insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...row })
-    else {
+    atomically(c.db, () => {
+      const existing = get(c.db, 'SELECT * FROM kitchens WHERE ownerId = ?', c.user.id)
+      const all = { ...row, ...(picture && { photoId: replacePhoto(c.db, picture, existing?.photoId) }) }
+      if (!existing) return insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all })
       const moved = existing.address !== row.address || existing.postcode !== row.postcode
       update(c.db, 'kitchens', existing.id, moved && existing.status !== 'suspended'
-        ? { ...row, status: 'draft', registrationRef: null } : row)
-    }
+        ? { ...all, status: 'draft', registrationRef: null } : all)
+    })
     const saved = myKitchen(c)
     return { id: saved.id, status: saved.status }
   })
@@ -393,29 +420,66 @@ action('submit_kitchen_documents', 'kitchen', false,
     return { status: 'pending' }
   })
 
+action('draft_dish', 'kitchen', true,
+  "Write a draft listing from the seller's photo, their own words, or both. Nothing is saved. Ingredients may be incomplete and allergensToCheck are only reminders: the seller must check the draft and answer every allergen before save_dish.",
+  { photo: photo.optional(), notes: text(1000).optional().describe('What the seller says about the dish, including price and portions if they want those filled in') },
+  async (input, c) => {
+    if (!input.photo && !input.notes) throw new ActionError('Add a photo or a few words about the dish.')
+    myKitchen(c)
+    const picture = input.photo && cleanJpeg(Buffer.from(input.photo, 'base64'))
+    // Each draft costs money, so one account cannot run up the bill.
+    if (get(c.db, 'SELECT COUNT(*) count FROM drafts WHERE userId = ? AND createdAt > ?', c.user.id, c.now().getTime() - 86400_000)!.count >= 30) {
+      throw new ActionError('You have used writing help 30 times today. You can fill in the form yourself.', 429)
+    }
+    insert(c.db, 'drafts', { userId: c.user.id, createdAt: c.now().getTime() })
+    const { isFood, ...draft } = await c.writeDraft({ photo: picture || undefined, notes: input.notes })
+    if (!isFood) throw new ActionError("That doesn't look like food. Try another photo.")
+    const within = (value: number | null, min: number, max: number) => value !== null && value >= min && value <= max ? value : null
+    return {
+      ...draft, name: draft.name.slice(0, 80), description: draft.description.slice(0, 500), ingredients: draft.ingredients.slice(0, 2000),
+      pricePence: within(draft.pricePence, 50, 100000), portionsPerDay: within(draft.portionsPerDay, 1, 1000),
+    }
+  })
+
+const animalAllergens = { vegetarian: ['fish', 'crustaceans', 'molluscs'], vegan: ['fish', 'crustaceans', 'molluscs', 'milk', 'eggs'], halal: [] } as const
+
 action('save_dish', 'kitchen', false,
   'Add a dish, or replace one by passing dishId. All 14 allergens must be answered by the seller every time. Never guess or infer an allergen answer: ask the seller.',
   {
     dishId: id.optional(), name: text(80), description: text(500), pricePence: z.int().min(50).max(100000),
-    ingredients: text(2000), allergens,
+    ingredients: text(2000), allergens, photo: photo.optional(), category: category.default('meals'),
+    diets: z.array(z.enum(diets)).default([]).describe('Only labels the seller confirms. Never infer halal, vegan or vegetarian.'),
     allergenDetail: z.string().trim().max(300).default('').describe('Which cereals or nuts, for example "wheat; almond". Required when gluten or nuts is not does_not_contain.'),
     noAllergensConfirmed: z.boolean().default(false).describe('Must be true when every answer is does_not_contain'),
     portionsPerDay: z.int().min(1).max(1000),
   },
-  ({ dishId, noAllergensConfirmed, ...input }, c) => {
+  ({ dishId, noAllergensConfirmed, photo, ...input }, c) => {
     const k = myKitchen(c)
+    for (const diet of input.diets) {
+      const clash = animalAllergens[diet].find(a => input.allergens[a] === 'contains')
+      if (clash) throw new ActionError(`A ${diet} dish can't contain ${clash}. Change the label or the allergen answer.`)
+    }
+    const labels = new Set<string>(input.diets)
+    if (labels.has('vegan')) labels.add('vegetarian')
+    const picture = photo && cleanJpeg(Buffer.from(photo, 'base64'))
     if ((input.allergens.gluten !== 'does_not_contain' || input.allergens.nuts !== 'does_not_contain') && !input.allergenDetail) {
       throw new ActionError('Say which cereals or nuts in allergenDetail, for example "wheat; almond".')
     }
     if (Object.values(input.allergens).every(a => a === 'does_not_contain') && !noAllergensConfirmed) {
       throw new ActionError('Confirm that this dish contains none of the 14 allergens (noAllergensConfirmed).')
     }
-    const row = { ...input, allergens: JSON.stringify(input.allergens) }
     const savedId = dishId ?? randomUUID()
-    if (!dishId) insert(c.db, 'dishes', { id: savedId, kitchenId: k.id, ...row })
-    else if (get(c.db, 'SELECT 1 FROM dishes WHERE id = ? AND kitchenId = ?', dishId, k.id)) update(c.db, 'dishes', dishId, row)
-    else throw new ActionError('Dish not found.', 404)
-    return dishView(get(c.db, 'SELECT * FROM dishes WHERE id = ?', savedId)!)
+    atomically(c.db, () => {
+      const existing = dishId && get(c.db, 'SELECT photoId FROM dishes WHERE id = ? AND kitchenId = ?', dishId, k.id)
+      if (dishId && !existing) throw new ActionError('Dish not found.', 404)
+      const row = {
+        ...input, allergens: JSON.stringify(input.allergens), diets: JSON.stringify([...labels]),
+        ...(picture && { photoId: replacePhoto(c.db, picture, existing ? existing.photoId : null) }),
+      }
+      if (existing) update(c.db, 'dishes', savedId, row)
+      else insert(c.db, 'dishes', { id: savedId, kitchenId: k.id, ...row })
+    })
+    return dishView(c)(get(c.db, 'SELECT * FROM dishes WHERE id = ?', savedId)!)
   })
 
 action('set_dish_active', 'kitchen', false, 'Show or hide a dish on the menu.', { dishId: id, active: z.boolean() }, (input, c) => {

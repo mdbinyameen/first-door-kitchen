@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.NavigationBar
@@ -24,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -62,11 +62,11 @@ class MainActivity : ComponentActivity() {
     val here by nav.currentBackStackEntryAsState()
     Scaffold(bottomBar = {
         NavigationBar {
-            listOf(Triple(Nearby, "Nearby", "a"), Triple(Orders, "Orders", "b"), Triple(Selling, "My kitchen", "c"), Triple(Account, "Account", "d")).forEach { (route, label, paint) ->
+            listOf(Triple(Nearby, "Nearby", "🍽️"), Triple(Orders, "Orders", "🛍️"), Triple(Selling, "My kitchen", "🧑‍🍳"), Triple(Account, "Account", "👤")).forEach { (route, label, icon) ->
                 val selected = here?.destination?.hasRoute(route::class) == true
                 NavigationBarItem(selected, {
                     nav.navigate(route) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true; restoreState = true }
-                }, icon = { Door(paint, Modifier.width(14.dp), if (selected) .6f else 0f) }, label = { Text(label) })
+                }, icon = { Text(icon, Modifier.clearAndSetSemantics {}) }, label = { Text(label) })
             }
         }
     }) { space ->

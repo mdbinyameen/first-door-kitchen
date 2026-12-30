@@ -9,10 +9,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -20,6 +21,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,11 +65,11 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var typed by rememberSaveable { mutableStateOf("") }
     if (postcode.isEmpty()) return Page {
         item {
-            Row(Modifier.height(150.dp).padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf("a", "b", "c", "d").forEach { Door(it, Modifier.weight(1f), if (it == "b") .6f else 0f) }
+            Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                foodTypes.forEach { FoodPicture(null, Modifier.weight(1f).aspectRatio(1f), it.first) }
             }
-            Text("Dinner is cooking a few doors away", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            Text("Order food made at home by registered cooks near you.", Modifier.padding(vertical = 12.dp))
+            Text("Home-cooked food from around the corner", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.", Modifier.padding(vertical = 12.dp))
             Field("Your postcode", typed) { typed = it.uppercase() }
             Act("Find kitchens", enabled = typed.isNotBlank()) {
                 Session.run("search_kitchens", "postcode" to typed.trim())
@@ -78,16 +81,22 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var query by rememberSaveable { mutableStateOf("") }
     var delivers by rememberSaveable { mutableStateOf(false) }
     var avoid by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var type by rememberSaveable { mutableStateOf<String?>(null) }
+    var diets by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
-    Refresh(postcode, query, delivers, avoid) {
+    Refresh(postcode, query, delivers, avoid, type, diets) {
         delay(300)
-        kitchens = Session.call<KitchenList>("search_kitchens", "postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "avoidAllergens" to avoid).kitchens
+        kitchens = Session.call<KitchenList>("search_kitchens", "postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "avoidAllergens" to avoid, "category" to type, "diets" to diets).kitchens
     }
     Page {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) { Title("Near $postcode", Modifier.weight(1f)); TextButton({ Session.postcode = ""; postcode = "" }) { Text("Change") } }
             Field("Dish, cuisine or kitchen", query) { query = it }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                foodTypes.forEach { (key, emoji, label) -> FilterChip(type == key, { type = if (type == key) null else key }, { Text("$emoji $label") }) }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                dietNames.forEach { name -> FilterChip(name in diets, { diets = if (name in diets) diets - name else diets + name }, { Text(name.capital()) }) }
                 FilterChip(delivers, { delivers = !delivers }, { Text("Delivers to me") })
                 allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
             }
@@ -97,12 +106,16 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         else if (found.isEmpty()) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or a nearby postcode.") }
         else items(found.size, { found[it].id }) { index ->
             val k = found[index]
-            Row(Modifier.fillMaxWidth().clickable { onKitchen(k.id) }.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Door(k.id, Modifier.width(52.dp))
-                Column {
-                    Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(k.dishes.take(3).joinToString { it.name }, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Quiet(k.practical)
+            Column(Modifier.fillMaxWidth().clickable { onKitchen(k.id) }.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
+                val photos = k.dishes.filter { it.photoUrl != null }.take(3)
+                if (photos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { photos.forEach { FoodPicture(it.photoUrl, Modifier.weight(1f).height(110.dp)) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    FoodPicture(k.photoUrl, Modifier.size(60.dp), k.dishes.firstOrNull()?.category)
+                    Column {
+                        Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(k.dishes.take(3).joinToString { it.name }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Quiet(k.practical)
+                    }
                 }
             }
             HorizontalDivider()
@@ -126,8 +139,8 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         }
     }) {
         item {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Door(k.id, Modifier.width(96.dp), if (basket.isEmpty()) 0f else .35f)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                FoodPicture(k.photoUrl, Modifier.size(96.dp), k.dishes.firstOrNull()?.category)
                 Column { Title(k.name); Text(k.cuisine) }
             }
             Text(k.about, Modifier.padding(vertical = 12.dp))
@@ -142,8 +155,10 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             val dish = k.dishes[index]
             val count = basket[dish.id] ?: 0
             Column(Modifier.padding(vertical = 10.dp)) {
+                if (dish.photoUrl != null) FoodPicture(dish.photoUrl, Modifier.fillMaxWidth().height(190.dp))
                 Line(dish.name, pounds(dish.pricePence))
                 Text(dish.description)
+                if (dish.diets.isNotEmpty()) Text(dish.dietText, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                 Quiet("Ingredients: ${dish.ingredients}")
                 Text(allergenSummary(dish.allergens, dish.allergenDetail), fontWeight = FontWeight.Medium)
                 if (count == 0) OutlinedButton({ basket = basket + (dish.id to 1) }) { Text("Add") }
@@ -222,7 +237,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         items(list.size, { list[it].id }) {
             val order = list[it]
             Row(Modifier.fillMaxWidth().clickable { onOrder(order.id) }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Door(order.kitchenId, Modifier.width(44.dp), order.progress)
+                FoodPicture(order.kitchenPhotoUrl, Modifier.size(60.dp))
                 Column { Text(order.kitchenName, fontWeight = FontWeight.SemiBold); Text(order.statusText); Quiet(shortTime(order.dueAt)) }
             }
         }
@@ -239,10 +254,11 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val o = order ?: return Waiting()
     Page {
         item {
-            Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Door(o.kitchenId, Modifier.width(120.dp), o.progress)
+            Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                FoodPicture(o.kitchenPhotoUrl, Modifier.size(96.dp))
                 Column { Title(o.statusText); Text(o.kitchenName); Text(shortTime(o.dueAt)) }
             }
+            if (o.progress > 0) LinearProgressIndicator({ o.progress }, Modifier.fillMaxWidth().padding(vertical = 16.dp).clearAndSetSemantics {})
             o.reason?.let { Text("From the kitchen: $it") }
             if (o.payment == "refunded") Text("Your payment is being refunded.")
             if (o.paymentUrl != null) Button({ context.pay(o) }, Modifier.fillMaxWidth().padding(top = 16.dp)) { Text("Pay ${pounds(o.totalPence)}") }

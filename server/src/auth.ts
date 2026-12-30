@@ -82,8 +82,12 @@ export async function deleteAccount(db: Db, input: Record<string, unknown>) {
     db.prepare('DELETE FROM tokens WHERE userId = ?').run(id)
     db.prepare('DELETE FROM follows WHERE userId = ? OR kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)').run(id, id)
     db.prepare('DELETE FROM notifications WHERE userId = ?').run(id)
+    db.prepare('DELETE FROM drafts WHERE userId = ?').run(id)
+    db.prepare(`DELETE FROM photos WHERE id IN (SELECT photoId FROM kitchens WHERE ownerId = ?
+      UNION SELECT dishes.photoId FROM dishes JOIN kitchens ON kitchens.id = dishes.kitchenId WHERE ownerId = ?)`).run(id, id)
+    db.prepare('UPDATE dishes SET photoId = NULL WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)').run(id)
     db.prepare('UPDATE orders SET deliveryAddress = NULL, note = NULL, allergyNote = NULL WHERE buyerId = ?').run(id)
-    db.prepare(`UPDATE kitchens SET status = 'suspended', name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,
+    db.prepare(`UPDATE kitchens SET status = 'suspended', photoId = NULL, name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,
       registrationRef = NULL, hygieneCertificateRef = NULL, insuranceRef = NULL WHERE ownerId = ?`).run(id)
     db.prepare("UPDATE users SET email = ?, name = 'Deleted user', password = ? WHERE id = ?").run(`deleted-${id}`, `none:${'0'.repeat(128)}`, id)
     db.exec('COMMIT')

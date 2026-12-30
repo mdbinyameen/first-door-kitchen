@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
+import { createServer as createHttp } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { allergenNames } from '../src/actions.ts'
+import { writeDraft, type Draft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
 import { openDb } from '../src/db.ts'
 
@@ -34,6 +36,15 @@ const pay = (order: any) => fetch(order.paymentUrl, { method: 'POST' })
 const kitchen = { name: 'Test Kitchen', about: 'Home food', cuisine: 'Thai', address: '7 Secret Road', postcode: 'E17 7JN', openDays: [5, 6], openFrom: '11:00', openTo: '20:00', noticeHours: 24, offersDelivery: true, deliveryRadiusKm: 4, deliveryFeePence: 200, minimumOrderPence: 0 }
 const answers = (changes = {}) => ({ ...Object.fromEntries(allergenNames.map(a => [a, 'does_not_contain'])), ...changes })
 const dish = { name: 'Green curry', description: 'Spicy', pricePence: 800, ingredients: 'Coconut, fish sauce', allergens: answers({ fish: 'contains' }), portionsPerDay: 5 }
+// A made-up JPEG with a location in its metadata and a hidden preview after its end.
+const segment = (marker: number, body: Buffer) => Buffer.concat([Buffer.from([0xff, marker, 0, body.length + 2]), body])
+const jpeg = Buffer.concat([
+  Buffer.from([0xff, 0xd8]), segment(0xe1, Buffer.from('Exif\0\0SECRET-PLACE')), segment(0xc0, Buffer.from([8, 0, 10, 0, 10, 1, 1, 0x11, 0])),
+  segment(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([1, 2, 0xff, 0, 3, 0xff, 0xd9]), Buffer.from('SECRET-PLACE'),
+])
+const photo = jpeg.toString('base64')
+const draft: Draft = { isFood: true, name: 'Pad thai', description: 'Rice noodles.', ingredients: 'Rice noodles', category: 'meals', diets: [], pricePence: 7, portionsPerDay: null, allergensToCheck: [{ allergen: 'peanuts', reason: 'Often on top' }], questions: ['Which oil?'] }
+const asked: { photo?: Buffer; notes?: string }[] = []
 const friday = '2027-01-08T18:00:00Z'
 let seller = '', buyer = '', staff = '', kitchenId = '', dishId = ''
 
@@ -43,7 +54,7 @@ before(async () => {
   const { port } = probe.address() as AddressInfo
   probe.close(); await once(probe, 'close')
   base = `http://127.0.0.1:${port}`
-  server = createApp({ db, baseUrl: base, now: () => clock, findPostcode: async p => places[p] })
+  server = createApp({ db, baseUrl: base, now: () => clock, findPostcode: async p => places[p], writeDraft: async from => { asked.push(from); return { ...draft, isFood: from.notes !== 'my cat' } } })
   server.listen(port, '127.0.0.1'); await once(server, 'listening')
 
   seller = await account('seller'); buyer = await account('buyer'); await account('staff')
@@ -185,6 +196,66 @@ test('deleting an account removes personal details and sign-ins', async () => {
   await post('/auth/delete-account', { email: 'leaver@example.com', password: 'long-enough-1' })
   await fails('list_my_orders', {}, token, /expired/)
   assert.equal(db.prepare("SELECT 1 FROM users WHERE email = 'leaver@example.com'").get(), undefined)
+})
+
+test('photos are cleaned, replaced and removed with the account', async () => {
+  const owner = await account('photographer')
+  const mine = await ok('save_kitchen', { ...kitchen, photo }, owner)
+  const saved = await ok('save_dish', { ...dish, photo }, owner)
+  const served = await fetch(saved.photoUrl)
+  assert.equal(served.headers.get('content-type'), 'image/jpeg')
+  const bytes = Buffer.from(await served.arrayBuffer())
+  assert.ok(!bytes.includes('SECRET') && bytes.subarray(-2).equals(Buffer.from([0xff, 0xd9])))
+  const kept = await ok('save_dish', { ...dish, dishId: saved.id, name: 'Red curry' }, owner)
+  assert.equal(kept.photoUrl, saved.photoUrl)
+  const replaced = await ok('save_dish', { ...dish, dishId: saved.id, photo }, owner)
+  assert.equal((await fetch(saved.photoUrl)).status, 404)
+  for (const bad of ['aGVsbG8=', jpeg.subarray(0, 30).toString('base64')]) await fails('save_dish', { ...dish, photo: bad }, owner, /could not be read/)
+  const kitchenPhoto = (await ok('get_my_kitchen', {}, owner)).photoUrl
+  assert.ok(mine.id && (await fetch(kitchenPhoto)).ok)
+  await post('/auth/delete-account', { email: 'photographer@example.com', password: 'long-enough-1' })
+  for (const url of [kitchenPhoto, replaced.photoUrl]) assert.equal((await fetch(url)).status, 404)
+})
+
+test('food types and diets are searchable, and a label cannot contradict the allergens', async () => {
+  const names = async (input: object) => (await ok('search_kitchens', { postcode: 'E17 7JN', ...input })).kitchens.flatMap((k: any) => k.dishes.map((d: any) => d.name))
+  await fails('save_dish', { ...dish, diets: ['vegetarian'] }, seller, /can't contain fish/)
+  await fails('save_dish', { ...dish, allergens: answers({ milk: 'contains' }), diets: ['vegan'] }, seller, /can't contain milk/)
+  await ok('save_dish', { ...dish, name: 'Party tray', allergens: answers({ soya: 'contains' }), diets: ['vegan', 'halal'], category: 'party' }, seller)
+  assert.deepEqual(await names({ diets: ['vegetarian', 'halal'] }), ['Party tray'])
+  assert.deepEqual(await names({ category: 'party' }), ['Party tray'])
+  assert.deepEqual(await names({ query: 'halal tray' }), ['Party tray'])
+  assert.deepEqual(await names({ category: 'cakes' }), [])
+})
+
+test('a draft listing never answers allergens, and is limited', async () => {
+  const made = await ok('draft_dish', { photo, notes: 'pad thai' }, seller)
+  assert.equal(made.name, 'Pad thai')
+  assert.equal(made.pricePence, null) // 7p is not a price we allow
+  assert.ok(!('allergens' in made) && !asked[0].photo!.includes('SECRET'))
+  await fails('draft_dish', { notes: 'my cat' }, seller, /look like food/)
+  await fails('draft_dish', {}, seller, /Add a photo/)
+  await fails('draft_dish', { notes: 'x' }, buyer, /no kitchen yet/)
+  for (let i = 2; i < 30; i++) await ok('draft_dish', { notes: 'x' }, seller)
+  await fails('draft_dish', { notes: 'x' }, seller, /30 times/)
+})
+
+test('the draft request to Claude has the expected shape, and a refusal is explained', async () => {
+  let sent: any, reply: object = {}
+  const claude = createHttp(async (req, res) => {
+    sent = JSON.parse(Buffer.concat(await req.toArray()).toString())
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 1, output_tokens: 1 }, ...reply }))
+  }).listen(0, '127.0.0.1')
+  await once(claude, 'listening')
+  Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${(claude.address() as AddressInfo).port}`, ANTHROPIC_API_KEY: 'test' })
+  try {
+    reply = { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(draft) }] }
+    assert.deepEqual(await writeDraft({ photo: jpeg, notes: 'pad thai' }), draft)
+    assert.equal(sent.messages[0].content[0].source.data, photo)
+    assert.equal(sent.output_config.format.type, 'json_schema')
+    reply = { stop_reason: 'refusal', content: [] }
+    await assert.rejects(writeDraft({ notes: 'x' }), /not available/)
+  } finally { claude.closeAllConnections(); claude.close() }
 })
 
 test('repeated wrong passwords are slowed down', async () => {
