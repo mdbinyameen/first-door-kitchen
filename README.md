@@ -70,7 +70,7 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 |---|---|
 | `DATABASE_URL` | Managed Postgres in the UK |
 | `NEARMADE_BASE_URL` | Your own web address, so the host can change without an app update |
-| `PHOTO_BUCKET_URL`, `PHOTO_REGION`, `PHOTO_KEY_ID`, `PHOTO_SECRET` | An S3-style bucket for photos |
+| `PHOTO_BUCKET_URL`, `PHOTO_REGION`, `PHOTO_KEY_ID`, `PHOTO_SECRET` | An S3-style bucket for photos. On Azure App Service, set only `PHOTO_BUCKET_URL` to a private Blob container, and give the app's own identity the role Storage Blob Data Contributor on it |
 | `PHOTOS_URL` | Optional: the CDN address in front of that bucket. The bucket must then allow public reads |
 
 ### Order alerts
