@@ -48,6 +48,13 @@ import SwiftUI
     }
 }
 
+extension Kitchen {
+    /// The parts of an old order that are still on this menu.
+    func again(_ old: Order) -> [String: Int] {
+        Dictionary(old.items.filter { item in dishes.contains { $0.id == item.dishId && $0.bag == nil } }.map { ($0.dishId, $0.quantity) }, uniquingKeysWith: +)
+    }
+}
+
 /// Minus, how many, plus.
 struct Amount: View {
     let name: String, count: Int, most: Int

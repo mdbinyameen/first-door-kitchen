@@ -245,6 +245,7 @@ publicAction('search_kitchens',
     diets: z.array(z.enum(diets)).default([]).describe('Only dishes the seller labels with all of these'),
     radiusKm: z.number().positive().max(50).default(8),
     deliveryOnly: z.boolean().default(false),
+    favourites: z.boolean().default(false).describe('Only kitchens the signed-in user follows. Use a larger radiusKm to find them all.'),
     readyNow: z.boolean().default(false).describe('Only food that can be collected today without ordering ahead, such as surprise bags'),
     avoidAllergens: z.array(z.enum(allergenNames)).default([]).describe('Hide dishes the seller marked as containing or possibly containing these'),
     offset: z.int().min(0).max(1000).default(0).describe(`Results come ${pageSize} at a time. Send nextOffset from the last answer to get more.`),
@@ -254,6 +255,7 @@ publicAction('search_kitchens',
       : input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : undefined
     if (!from) throw new ActionError('Give a postcode, or both lat and lng.')
     const viewer = c.user?.id ?? null
+    if (input.favourites && !viewer) throw new ActionError('Sign in to see your favourites.', 401)
     // Every distance comes from the rounded point, never the real address. The box finds candidates quickly and allows for the rounding.
     // floor(x + 0.5) matches Math.round in approximate(); Postgres round() treats halves differently.
     const north = input.radiusKm / 110 + 0.01, east = north / Math.cos(Math.min(85, Math.abs(from.lat)) * Math.PI / 180)
@@ -273,9 +275,10 @@ publicAction('search_kitchens',
     ]
     const found = await c.db.all(`WITH n AS (${near}) SELECT n.id FROM n
       WHERE n.distance <= ? AND (NOT ? OR (n.offersDelivery = 1 AND n.distance <= n.deliveryRadiusKm))
+        AND (NOT ? OR EXISTS (SELECT 1 FROM follows f WHERE f.kitchenId = n.id AND f.userId = ?))
         AND EXISTS (SELECT 1 FROM dishes d WHERE d.kitchenId = n.id AND ${matches})
       ORDER BY n.distance, n.id LIMIT ? OFFSET ?`,
-      ...nearValues, input.radiusKm, input.deliveryOnly, ...matchValues, pageSize + 1, input.offset)
+      ...nearValues, input.radiusKm, input.deliveryOnly, input.favourites, viewer, ...matchValues, pageSize + 1, input.offset)
     const ids = found.slice(0, pageSize).map(k => k.id as string)
     const [kitchens, dishes] = await Promise.all([
       c.db.all(`${kitchenRows} WHERE k.id = ANY(?)`, viewer, ids),

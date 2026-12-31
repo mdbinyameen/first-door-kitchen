@@ -53,6 +53,9 @@ struct RulesTests {
         #expect(Basket().size == 2)
         basket.set("c", 1, from: kitchen("other", [dish("c", 100)]))
         #expect(basket.counts == ["c": 1])
+        func item(_ id: String) -> Order.Item { .init(dishId: id, name: id, quantity: 2, pricePence: 100, allergens: [:], allergenDetail: "") }
+        let old = Order(id: "o", kitchenId: "k", kitchenName: "", status: "completed", payment: "paid", payWith: "cash", pin: nil, fulfilment: "pickup", dueAt: "", items: [item("a"), item("gone")], subtotalPence: 0, deliveryFeePence: 0, totalPence: 0, buyerName: nil, deliveryAddress: nil, reviewed: true, kitchenPhotoUrl: nil, answerBy: nil, collectFrom: nil)
+        #expect(first.again(old) == ["a": 2])
         var early = dish("x", 100), late = dish("y", 100)
         early.bag = Bag(from: "2027-07-01T16:00:00.000Z", until: "2027-07-01T18:00:00.000Z", usualPence: 300, left: 2)
         late.bag = Bag(from: "2027-07-01T17:00:00.000Z", until: "2027-07-01T19:00:00.000Z", usualPence: 300, left: 2)
