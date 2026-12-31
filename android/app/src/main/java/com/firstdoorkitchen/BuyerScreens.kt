@@ -97,6 +97,9 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
 
     var query by rememberSaveable { mutableStateOf("") }
     var ready by rememberSaveable { mutableStateOf(false) }
+    var favourites by rememberSaveable { mutableStateOf(false) }
+    val token by Session.token.collectAsStateWithLifecycle()
+    val onlyFavourites = favourites && token != null
     var delivers by rememberSaveable { mutableStateOf(false) }
     var avoid by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
@@ -104,14 +107,14 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
     var nextOffset by remember { mutableStateOf<Int?>(null) }
     suspend fun load(offset: Int) {
-        fun filters() = arrayOf("postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "readyNow" to ready, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
+        fun filters() = arrayOf("postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "readyNow" to ready, "favourites" to onlyFavourites, "radiusKm" to if (onlyFavourites) 50 else 8, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
         val asked = filters()
         val found = Session.call<KitchenList>("search_kitchens", *asked, "offset" to offset)
         if (!asked.contentEquals(filters())) return // the filters changed while this loaded
         kitchens = if (offset == 0) found.kitchens else (kitchens.orEmpty() + found.kitchens).distinctBy { it.id }
         nextOffset = found.nextOffset
     }
-    Refresh(postcode, query, delivers, ready, avoid, type, diets) {
+    Refresh(postcode, query, delivers, ready, onlyFavourites, avoid, type, diets) {
         delay(300)
         load(0)
     }
@@ -121,6 +124,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Field("Dish, cuisine or kitchen", query) { query = it }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(ready, { ready = !ready }, { Text("🛍️ Ready now") })
+                if (token != null) FilterChip(favourites, { favourites = !favourites }, { Text("❤️ Favourites") })
                 foodTypes.forEach { (key, emoji, label) -> FilterChip(type == key, { type = if (type == key) null else key }, { Text("$emoji $label") }) }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -131,7 +135,8 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         }
         val found = kitchens
         if (found == null) item { Waiting() }
-        else if (found.isEmpty() && ready) item { Heading("Nothing is ready right now"); Quiet("Follow a kitchen with its bell to hear when it has food to collect today.") }
+        else if (found.isEmpty() && ready) item { Heading("Nothing is ready right now"); Quiet("Tap the heart on a kitchen to hear when it has food to collect today.") }
+        else if (found.isEmpty() && onlyFavourites) item { Heading("No favourites here yet"); Quiet("Tap the heart on a kitchen to keep it here and get its alerts.") }
         else if (found.isEmpty()) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or a nearby postcode.") }
         else items(found.size, { found[it].id }) { index ->
             val k = found[index]
@@ -179,7 +184,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                         Session.run("follow_kitchen", "kitchenId" to id, "follow" to it); kitchen = k.copy(following = it)
                         touch.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                     } catch (e: ApiException) { problem = e.message }
-                } }) { Icon(painterResource(R.drawable.ic_notifications), if (k.following) "Stop last-call alerts" else "Get last-call alerts") }
+                } }) { Icon(painterResource(if (k.following) R.drawable.ic_favorite else R.drawable.ic_favorite_border), if (k.following) "Remove from favourites" else "Add to favourites and get alerts") }
             }
             Text(k.about, Modifier.padding(vertical = 12.dp))
             KitchenFacts(k, all = true)
@@ -332,7 +337,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     }
 }
 
-@Composable fun OrderScreen(id: String) {
+@Composable fun OrderScreen(id: String, onBasket: () -> Unit) {
     val context = LocalContext.current
     var order by remember { mutableStateOf<Order?>(null) }
     var rating by rememberSaveable { mutableIntStateOf(5) }
@@ -360,6 +365,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 OutlinedButton({ context.showMap(it.lat, it.lng, o.kitchenName) }) { Text("Get directions") }
             }
             OrderItems(o)
+            if (!o.isOpen && o.collectFrom == null) OrderAgain(o, onBasket)
             if (o.status == "awaiting_payment" || o.status == "placed") Act("Cancel order", quiet = true) { order = Session.call("cancel_order", "orderId" to id) }
             if (o.status == "completed" && !o.reviewed) {
                 Heading("How was it?")
@@ -369,6 +375,22 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             }
         }
     }
+}
+
+/** Fills the basket from an old order, at today's prices. */
+@Composable private fun OrderAgain(o: Order, onBasket: () -> Unit) {
+    var again by remember { mutableStateOf<Basket?>(null) }
+    var gone by remember { mutableStateOf(emptyList<String>()) }
+    val start = { Basket.current = again; again = null; onBasket() }
+    Act("Order again", quiet = true) {
+        val menu = Session.call<Kitchen>("get_kitchen", "kitchenId" to o.kitchenId)
+        again = menu.again(o) ?: throw ApiException("None of these dishes are on the menu now.")
+        gone = o.items.filter { item -> item.dishId !in again!!.counts }.map { it.name }
+        if (gone.isEmpty() && Basket.current == null) start()
+    }
+    if (again != null) AlertDialog({ again = null }, { TextButton(start) { Text("Start new basket") } }, dismissButton = { TextButton({ again = null }) { Text("Not now") } },
+        title = { Text("Start a new basket?") },
+        text = { Text(listOfNotNull("This replaces the food in your basket.".takeIf { Basket.current != null }, gone.takeIf { it.isNotEmpty() }?.let { "No longer on the menu: ${it.joinToString()}." }).joinToString(" ")) })
 }
 
 @Composable fun OrderItems(o: Order) {

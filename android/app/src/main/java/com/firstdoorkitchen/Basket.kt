@@ -31,3 +31,6 @@ import kotlinx.serialization.Serializable
         fun start() { kept = Session.basket }
     }
 }
+
+/** The parts of an old order that are still on this menu. Null when nothing is. */
+fun Kitchen.again(old: Order): Basket? = Basket(this, old.items.filter { item -> dishes.any { it.id == item.dishId && it.bag == null } }.associate { it.dishId to it.quantity }).takeIf { it.counts.isNotEmpty() }

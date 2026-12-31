@@ -221,7 +221,11 @@ test('cash orders need the buyer to confirm, a PIN to finish, and commission aft
 })
 
 test('last call reaches followers, once a day', async () => {
+  const favourites = async () => (await ok('search_kitchens', { postcode: 'E17 7JN', favourites: true }, buyer)).kitchens.length
+  assert.equal(await favourites(), 0)
   await ok('follow_kitchen', { kitchenId, follow: true }, buyer)
+  assert.equal(await favourites(), 1)
+  assert.equal((await post('/api/search_kitchens', { postcode: 'E17 7JN', favourites: true })).status, 401)
   assert.equal((await ok('send_last_call', { message: 'Orders close at 6pm' }, seller)).sentTo, 1)
   await fails('send_last_call', { message: 'Again' }, seller, /24 hours/)
   assert.equal((await ok('list_notifications', {}, buyer)).notifications[0].body, 'Orders close at 6pm')

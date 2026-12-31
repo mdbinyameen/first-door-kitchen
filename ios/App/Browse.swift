@@ -9,6 +9,7 @@ struct BrowseView: View {
     @State private var query = ""
     @State private var deliveryOnly = false
     @State private var readyNow = false
+    @State private var favourites = false
     @State private var avoid: Set<String> = []
     @State private var type: FoodType?
     @State private var diets: Set<String> = []
@@ -18,9 +19,9 @@ struct BrowseView: View {
     @State private var problem: String?
     @State private var path: [String] = []
 
-    private struct Search: Equatable { var postcode: String, query: String, deliveryOnly: Bool, readyNow: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
+    private struct Search: Equatable { var postcode: String, query: String, deliveryOnly: Bool, readyNow: Bool, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
 
-    private var search: Search { Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, readyNow: readyNow, avoid: avoid, type: type, diets: diets) }
+    private var search: Search { Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, readyNow: readyNow, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -67,7 +68,7 @@ struct BrowseView: View {
 
     private var choices: some View {
         VStack(spacing: 8) {
-            row { chip("🛍️ Ready now", readyNow) { readyNow.toggle() }; ForEach(FoodType.allCases) { option in chip("\(option.emoji) \(option.label)", type == option) { type = type == option ? nil : option } } }
+            row { chip("🛍️ Ready now", readyNow) { readyNow.toggle() }; if session.signedIn { chip("❤️ Favourites", favourites) { favourites.toggle() } }; ForEach(FoodType.allCases) { option in chip("\(option.emoji) \(option.label)", type == option) { type = type == option ? nil : option } } }
             row { ForEach(Diet.names, id: \.self) { name in chip(name.capitalized, diets.contains(name)) { diets.formSymmetricDifference([name]) } } }
         }.padding(.vertical, 8)
     }
@@ -98,7 +99,8 @@ struct BrowseView: View {
         .refreshable { await load() }
         .overlay {
             if kitchens == nil { ProgressView() }
-            else if kitchens!.isEmpty && readyNow { ContentUnavailableView("Nothing is ready right now", systemImage: "bag", description: Text("Follow a kitchen with its bell to hear when it has food to collect today.")) }
+            else if kitchens!.isEmpty && readyNow { ContentUnavailableView("Nothing is ready right now", systemImage: "bag", description: Text("Tap the heart on a kitchen to hear when it has food to collect today.")) }
+            else if kitchens!.isEmpty && search.favourites { ContentUnavailableView("No favourites here yet", systemImage: "heart", description: Text("Tap the heart on a kitchen to keep it here and get its alerts.")) }
             else if kitchens!.isEmpty { ContentUnavailableView("No kitchens match yet", systemImage: "fork.knife", description: Text("Try another dish, fewer filters or a nearby postcode.")) }
         }
     }
@@ -120,7 +122,7 @@ struct BrowseView: View {
         let asked = search
         guard !postcode.isEmpty else { return }
         do {
-            var input: [String: Any] = ["offset": offset, "postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "readyNow": readyNow, "avoidAllergens": Array(avoid), "diets": Array(diets)]
+            var input: [String: Any] = ["offset": offset, "postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "readyNow": readyNow, "favourites": asked.favourites, "radiusKm": asked.favourites ? 50 : 8, "avoidAllergens": Array(avoid), "diets": Array(diets)]
             if let type { input["category"] = type.rawValue }
             let found: KitchenList = try await session.call("search_kitchens", input)
             guard asked == search else { return } // the filters changed while this loaded
@@ -181,7 +183,7 @@ struct KitchenView: View {
                         VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.title.bold()); Text(kitchen.cuisine).foregroundStyle(.secondary) }
                         Spacer()
                         if session.signedIn {
-                            Button(kitchen.following ? "Stop last-call alerts" : "Get last-call alerts", systemImage: kitchen.following ? "bell.fill" : "bell") {
+                            Button(kitchen.following ? "Remove from favourites" : "Add to favourites and get alerts", systemImage: kitchen.following ? "heart.fill" : "heart") {
                                 Task { do { try await session.run("follow_kitchen", ["kitchenId": kitchenId, "follow": !kitchen.following]); await load() } catch { problem = error.localizedDescription } }
                             }.labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.large).sensoryFeedback(.selection, trigger: kitchen.following)
                         }

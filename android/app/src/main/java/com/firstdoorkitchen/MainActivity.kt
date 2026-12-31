@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
             composable<KitchenPage> { entry -> KitchenScreen(entry.toRoute<KitchenPage>().id) }
             composable<BasketPage> { BasketScreen({ nav.popBackStack() }) { nav.navigate(OrderPage(it)) { popUpTo<BasketPage> { inclusive = true } } } }
             composable<Orders> { SignedIn("See your orders") { OrdersScreen { nav.navigate(OrderPage(it)) } } }
-            composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) }
+            composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) { nav.navigate(BasketPage) } }
             composable<Selling> { SignedIn("Sell from your kitchen") { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }
             composable<SellerOrderPage> { entry -> SellerOrderScreen(entry.toRoute<SellerOrderPage>().id) }
             composable<Account> { SignedIn("Your account") { AccountScreen { u ->

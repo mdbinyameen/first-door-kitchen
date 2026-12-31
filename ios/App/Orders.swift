@@ -80,6 +80,7 @@ struct OrderView: View {
                     }
                 }
                 OrderItems(order: order)
+                if !order.isOpen && order.collectFrom == nil { OrderAgain(order: order) }
                 if ["awaiting_payment", "placed"].contains(order.status) {
                     ActionButton(title: "Cancel order", role: .destructive, problem: $problem) { self.order = try await session.call("cancel_order", ["orderId": orderId]) }
                 }
@@ -111,6 +112,36 @@ struct OrderView: View {
         let point = CLLocationCoordinate2D(latitude: lat, longitude: lng)
         return Map(position: .constant(.region(.init(center: point, latitudinalMeters: 1200, longitudinalMeters: 1200)))) { Marker(title, coordinate: point) }
             .frame(height: 220).listRowInsets(EdgeInsets())
+    }
+}
+
+/// Fills the basket from an old order, at today's prices.
+private struct OrderAgain: View {
+    @Environment(Session.self) private var session
+    let order: Order
+    @State private var menu: Kitchen?
+    @State private var asking = false
+    @State private var open = false
+    @State private var problem: String?
+    private var gone: [String] { order.items.filter { menu?.again(order)[$0.dishId] == nil }.map(\.name) }
+    var body: some View {
+        ActionButton(title: "Order again", problem: $problem) {
+            let latest: Kitchen = try await session.call("get_kitchen", ["kitchenId": order.kitchenId])
+            if latest.again(order).isEmpty { throw ApiError(message: "None of these dishes are on the menu now.") }
+            menu = latest
+            if gone.isEmpty && Basket.shared.isEmpty { start() } else { asking = true }
+        }
+        .alert("Start a new basket?", isPresented: $asking) {
+            Button("Start new basket", action: start); Button("Not now", role: .cancel) {}
+        } message: { Text([Basket.shared.isEmpty ? nil : "This replaces the food in your basket.", gone.isEmpty ? nil : "No longer on the menu: \(gone.joined(separator: ", "))."].compactMap(\.self).joined(separator: " ")) }
+        .sheet(isPresented: $open) { BasketView() }
+        .failure($problem)
+    }
+    private func start() {
+        guard let menu else { return }
+        Basket.shared.clear()
+        for (dishId, count) in menu.again(order) { Basket.shared.set(dishId, count, from: menu) }
+        open = true
     }
 }
 
