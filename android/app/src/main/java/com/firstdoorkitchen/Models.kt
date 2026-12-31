@@ -81,7 +81,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
     val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,
-    val paused: Boolean = false, val hygieneRating: String? = null, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
+    val paused: Boolean = false, val hygieneRating: String? = null, val documentsProvided: Boolean = false, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
     val documentsExpire: String? = null, val registeredName: String = "", val waitingFor: List<String> = emptyList(), val documents: List<String> = emptyList(),

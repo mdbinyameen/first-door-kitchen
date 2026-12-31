@@ -73,6 +73,12 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 | `PHOTO_BUCKET_URL`, `PHOTO_REGION`, `PHOTO_KEY_ID`, `PHOTO_SECRET` | An S3-style bucket for photos |
 | `PHOTOS_URL` | Optional: the CDN address in front of that bucket. The bucket must then allow public reads |
 
+### Private trial
+
+Set `FDK_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `FDK_DEMO`: the server refuses to start with either.
+
+Build an Android app for that server with `./gradlew assembleDebug -PfdkApiUrl=https://<your address>`. Delete the server, database and photos when the trial ends. Never turn a trial database into the real one, because its kitchens were not checked.
+
 ### Backups
 
 `server/backup/Dockerfile` makes an encrypted copy of the database, copies the photos to a second provider, and exits. Run it once a day.

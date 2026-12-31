@@ -29,10 +29,12 @@ const low = (rating: string | null) => ['0', '1', '2', 'ImprovementRequired'].in
 const fine = (rating: string) => ['3', '4', '5', 'Pass', 'PassandEatSafe', 'AwaitingInspection', 'AwaitingPublication'].includes(rating)
 
 const kinds = ['hygiene', 'insurance'] as const
+const refuseInTrial = (c: Context) => { if (c.trial) throw new ActionError('This is a trial. Do not send documents.') }
 const uploaded = async (c: Context, kitchenId: string) => (await c.db.all('SELECT kind FROM documents WHERE kitchenId = ?', kitchenId)).map(d => d.kind as string)
 
 action('save_kitchen_document', 'kitchen', false, "Upload a photo of the seller's food hygiene certificate or insurance. Only the seller and staff can use it. A new photo replaces the old one.",
   { kind: z.enum(kinds), photo }, async (input, c) => {
+    refuseInTrial(c)
     const data = cleanJpeg(Buffer.from(input.photo, 'base64'))
     // shortcut: kept in the database, so it is private and backed up with everything else. Move to a private file store past a few thousand sellers.
     await c.db.run('INSERT INTO documents (kitchenId, kind, photo, addedAt) VALUES (?, ?, ?, ?) ON CONFLICT (kitchenId, kind) DO UPDATE SET photo = excluded.photo, addedAt = excluded.addedAt',
@@ -53,6 +55,7 @@ action('submit_kitchen_documents', 'kitchen', false,
     registrationRef: text(100), hygieneCertificateRef: text(100), insuranceRef: text(100), documentsExpire: z.iso.date().describe('Earliest expiry date'),
     sellerIsResponsible: z.literal(true).describe('The seller confirms they are the food business, registered with their council, insured, and responsible for food safety and allergen accuracy') },
   async ({ sellerIsResponsible: _, ...documents }, c) => {
+    refuseInTrial(c)
     const now = c.now().getTime()
     const kitchenId = await atomically(c, async c => {
       const k = await myKitchen(c, hold)

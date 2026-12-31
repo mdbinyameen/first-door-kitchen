@@ -267,7 +267,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         item {
             if (k.reviews.isNotEmpty()) Heading("Reviews")
             k.reviews.forEach { Text("${it.rating} out of 5", fontWeight = FontWeight.SemiBold); if (it.comment.isNotEmpty()) Text(it.comment) }
-            Quiet((if (k.hygieneRating != null) "The local council gives the hygiene rating, and the Food Standards Agency publishes it. " else "") + "The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.")
+            Quiet((if (k.hygieneRating != null) "The local council gives the hygiene rating, and the Food Standards Agency publishes it. " else "") + (if (k.documentsProvided) "The seller has provided registration, hygiene and insurance references. " else "") + "Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.")
             if (token != null) TextButton({ reporting = !reporting }) { Text("Report a problem") }
             if (reporting) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

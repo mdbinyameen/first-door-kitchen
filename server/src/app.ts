@@ -17,7 +17,7 @@ import type { Db } from './db.ts'
 import { readPhoto } from './photo.ts'
 
 const compress = promisify(gzip)
-type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; findFoodBusinesses?: Context['findFoodBusinesses']; payments?: Payments }
+type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; findFoodBusinesses?: Context['findFoodBusinesses']; payments?: Payments; /** The only emails that can join. Turns on trial mode. */ trial?: string[] }
 
 async function lookUpPostcode(postcode: string) {
   const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(postcode.trim())}`, { signal: AbortSignal.timeout(8000) })
@@ -62,8 +62,8 @@ async function readBody(req: IncomingMessage, limit = 200_000) {
   throw new ActionError('Send a JSON object.')
 }
 
-export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, findFoodBusinesses = searchHygieneList, payments }: Options) {
-  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, findFoodBusinesses, payments, user })
+export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, findFoodBusinesses = searchHygieneList, payments, trial }: Options) {
+  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, findFoodBusinesses, payments, trial: !!trial, user })
   const resourceUrl = `${baseUrl}/.well-known/oauth-protected-resource`
 
   const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
@@ -245,19 +245,20 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
           || 'Seller lists none of the 14 allergens.'
         return `<li>${i.quantity} × ${escape(i.name)}, £${(i.quantity * i.pricePence / 100).toFixed(2)}<br>${allergens} ${escape(i.allergenDetail)}${i.diets?.length ? `<br>Seller labels it ${i.diets.join(', ')}.` : ''}</li>`
       }).join('')
-      const total = `£${(order.totalPence / 100).toFixed(2)}`, online = order.payWith === 'online', placed = order.payment !== 'unpaid'
+      const total = `£${(order.totalPence / 100).toFixed(2)}`, online = order.payWith === 'online' && !trial, placed = order.payment !== 'unpaid'
       const when = new Date(order.dueAt).toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'full', timeStyle: 'short' })
       return send(res, problem ? 409 : 200, page(placed ? online ? 'Payment received' : 'Order placed' : online ? `Pay ${order.kitchenName}` : 'Confirm your order', `
-        ${problem && `<p class="warn" role="alert">${escape(problem)}</p>`}<p>${order.fulfilment === 'pickup' ? 'Pickup' : 'Delivery'}, ${when}</p><ul>${items}</ul>
+        ${problem && `<p class="warn" role="alert">${escape(problem)}</p>`}${trial ? '<p class="warn"><strong>This is a trial.</strong> The order is pretend. No food will be made, and you should not pay anyone.</p>' : ''}<p>${order.fulfilment === 'pickup' ? 'Pickup' : 'Delivery'}, ${when}</p><ul>${items}</ul>
         ${order.allergyNote ? `<p>Your allergy note: ${escape(order.allergyNote)}</p>` : ''}
         <p class="warn">Cooked in a home kitchen. Cross-contamination is possible.</p><p><strong>Total ${total}</strong></p>
-        ${online ? '' : `<p>Pay ${escape(order.kitchenName)} ${total} ${order.payWith === 'cash' ? 'in cash' : 'by card'} when you get your food.</p>`}
+        ${online || trial ? '' : `<p>Pay ${escape(order.kitchenName)} ${total} ${order.payWith === 'cash' ? 'in cash' : 'by card'} when you get your food.</p>`}
         ${placed ? '<p>The kitchen has your order. You can return to the app.</p>'
-          : order.status === 'awaiting_payment' ? `<form method="post"><button>${paysNow ? `Pay ${total}` : online ? 'Pay (test mode, no money taken)' : 'Place order'}</button></form>` : '<p>This order is closed.</p>'}`))
+          : order.status === 'awaiting_payment' ? `<form method="post"><button>${paysNow ? `Pay ${total}` : trial ? 'Place pretend order' : online ? 'Pay (test mode, no money taken)' : 'Place order'}</button></form>` : '<p>This order is closed.</p>'}`))
     }
 
     if (post && path.startsWith('/auth/')) {
       const body = await readBody(req)
+      if (path === '/auth/sign-up' && trial && !trial.includes(String(body.email ?? '').trim().toLowerCase())) throw new ActionError('This is a private trial. Ask us for an invitation.', 403)
       if (path === '/auth/sign-up') return send(res, 200, await signUp(db, body))
       if (path === '/auth/sign-in') return send(res, 200, await signIn(db, body))
       if (path === '/auth/delete-account') return send(res, 200, await deleteAccount(db, body))
