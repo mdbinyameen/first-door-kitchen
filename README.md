@@ -64,7 +64,7 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 
 ## Hosting
 
-`server/Dockerfile` runs the app on any container host. It needs:
+`server/Dockerfile` runs the app on any container host. Each release publishes it as `ghcr.io/mdbinyameen/nearmade-server`, tagged with the commit. It needs:
 
 | Setting | Value |
 |---|---|
