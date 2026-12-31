@@ -29,6 +29,7 @@ Every feature is one `action(name, scope, readOnly, description, input, run)` on
 | `ai.ts` | Listing drafts, recipes and bill reading with Claude |
 | `auth.ts` | Sign-in, OAuth for assistants, account deletion |
 | `db.ts` | Schema and database access |
+| `push.ts` | Alerts to phones through Firebase, from the `notifications` table |
 | `photo.ts` | Photo cleaning and storage |
 | `app.ts`, `main.ts` | Web server, and the jobs that run every minute |
 

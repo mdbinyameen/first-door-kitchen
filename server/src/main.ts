@@ -4,6 +4,7 @@ import { runBilling } from './billing.ts'
 import { runChecks } from './checks.ts'
 import { openDb } from './db.ts'
 import { seedDemo } from './demo.ts'
+import { firebasePush, sendAlerts } from './push.ts'
 import { stripePayments } from './stripe.ts'
 
 const port = Number(process.env.PORT ?? 8420)
@@ -18,9 +19,11 @@ const payments = STRIPE_SECRET_KEY ? stripePayments(STRIPE_SECRET_KEY, [STRIPE_W
 const trial = process.env.NEARMADE_TRIAL?.split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
 if (trial && (STRIPE_SECRET_KEY || process.env.NEARMADE_DEMO)) throw new Error('NEARMADE_TRIAL cannot run with Stripe or demo data. A trial takes no money, and demo passwords are public.')
 
+const push = process.env.FIREBASE_SERVICE_ACCOUNT ? firebasePush(process.env.FIREBASE_SERVICE_ACCOUNT) : undefined
+
 const db = await openDb()
 if (process.env.NEARMADE_DEMO) await seedDemo(db, baseUrl)
-const server = createApp({ db, baseUrl, payments, trial })
+const server = createApp({ db, baseUrl, payments, trial, push })
 const everyMinute = async () => {
   await cancelUnanswered(server.context()).catch(error => console.error('Unanswered orders were not checked:', error))
   await runChecks(server.context()).catch(error => console.error('Kitchens were not checked:', error))
@@ -28,4 +31,9 @@ const everyMinute = async () => {
   setTimeout(everyMinute, 60_000)
 }
 void everyMinute()
+const alerts = async () => {
+  const sent = await sendAlerts(server.context()).catch(error => { console.error('Alerts were not sent:', error); return false })
+  setTimeout(alerts, sent ? 5000 : 60_000)
+}
+if (push) void alerts()
 server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`Nearmade: ${baseUrl}`))

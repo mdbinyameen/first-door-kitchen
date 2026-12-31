@@ -17,7 +17,7 @@ import type { Db } from './db.ts'
 import { readPhoto } from './photo.ts'
 
 const compress = promisify(gzip)
-type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; findFoodBusinesses?: Context['findFoodBusinesses']; payments?: Payments; /** The only emails that can join. Turns on trial mode. */ trial?: string[] }
+type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; findFoodBusinesses?: Context['findFoodBusinesses']; payments?: Payments; /** The only emails that can join. Turns on trial mode. */ trial?: string[]; push?: Context['push'] }
 
 async function lookUpPostcode(postcode: string) {
   const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(postcode.trim())}`, { signal: AbortSignal.timeout(8000) })
@@ -62,8 +62,8 @@ async function readBody(req: IncomingMessage, limit = 200_000) {
   throw new ActionError('Send a JSON object.')
 }
 
-export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, findFoodBusinesses = searchHygieneList, payments, trial }: Options) {
-  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, findFoodBusinesses, payments, trial: !!trial, user })
+export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, findFoodBusinesses = searchHygieneList, payments, trial, push }: Options) {
+  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, findFoodBusinesses, payments, trial: !!trial, push, user })
   const resourceUrl = `${baseUrl}/.well-known/oauth-protected-resource`
 
   const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
@@ -261,6 +261,15 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       if (path === '/auth/sign-up' && trial && !trial.includes(String(body.email ?? '').trim().toLowerCase())) throw new ActionError('This is a private trial. Ask us for an invitation.', 403)
       if (path === '/auth/sign-up') return send(res, 200, await signUp(db, body))
       if (path === '/auth/sign-in') return send(res, 200, await signIn(db, body))
+      if (path === '/auth/device') {
+        const user = await userFor(db, req.headers.authorization)
+        if (user?.kind !== 'app') throw new ActionError('Sign in first.', 401)
+        const device = String(body.device ?? '')
+        if (!device || device.length > 1000) throw new ActionError('Send the device token.')
+        // A phone belongs to whoever signed in last.
+        await db.run('INSERT INTO devices (token, userId) VALUES (?, ?) ON CONFLICT (token) DO UPDATE SET userId = excluded.userId', device, user.id)
+        return send(res, 200, { saved: true })
+      }
       if (path === '/auth/delete-account') return send(res, 200, await deleteAccount(db, body))
     }
     if (post && path.startsWith('/api/')) {

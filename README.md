@@ -73,6 +73,14 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 | `PHOTO_BUCKET_URL`, `PHOTO_REGION`, `PHOTO_KEY_ID`, `PHOTO_SECRET` | An S3-style bucket for photos |
 | `PHOTOS_URL` | Optional: the CDN address in front of that bucket. The bucket must then allow public reads |
 
+### Order alerts
+
+Alerts reach an Android phone through Firebase, even when the app is closed. Without these settings, they appear only inside the app.
+
+1. Create a Firebase project and add an Android app with the package name `uk.co.nearmade.app`. Leave Analytics off.
+2. Save its `google-services.json` in `android/app/`. Git ignores it. For releases, run `gh variable set GOOGLE_SERVICES_JSON < android/app/google-services.json`.
+3. In Project settings, under Service accounts, make a private key. Set the whole file as `FIREBASE_SERVICE_ACCOUNT` on the server. **This one is secret.**
+
 ### Private trial
 
 Set `NEARMADE_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `NEARMADE_DEMO`: the server refuses to start with either.
@@ -142,7 +150,7 @@ gh variable set NEARMADE_API_URL --body https://your-server
 - Commission is 10% of the food price, set in `server/src/actions.ts`. Each kitchen's first 50 completed orders are free. Commission on online orders is taken by Stripe at payment. Commission on cash and in-person card orders is invoiced on the 1st and charged to the seller's saved card 3 days later.
 - Without Stripe keys, payments are a test page and take no money, and the server refuses to start with `NODE_ENV=production`. See [Payments](#payments). They have been tested against a stand-in, not a real Stripe account yet.
 - Ask an accountant whether the monthly commission invoice needs VAT and your company details. The app only shows the amount.
-- Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
+- Android alerts need the Firebase settings in [Order alerts](#order-alerts). iPhone alerts are not built: they need an Apple developer account.
 - Nobody reads uploaded certificates unless a kitchen needs staff, and the public list does not prove that the seller is the business they name. A dishonest seller could type another business's name. Look at `get_kitchen_document` now and then.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.
 - Email addresses are not verified. Password reset links are made by staff, because the server cannot send email yet.

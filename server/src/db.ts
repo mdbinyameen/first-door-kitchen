@@ -141,6 +141,10 @@ const schema = `
   CREATE TABLE IF NOT EXISTS documents (
     kitchenId TEXT NOT NULL REFERENCES kitchens(id), kind TEXT NOT NULL, photo BYTEA NOT NULL, addedAt BIGINT NOT NULL, PRIMARY KEY (kitchenId, kind)
   );
+  CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id));
+  CREATE INDEX IF NOT EXISTS devicesByUser ON devices(userId);
+  ALTER TABLE notifications ADD COLUMN IF NOT EXISTS pushedAt BIGINT;
+  CREATE INDEX IF NOT EXISTS notificationsToPush ON notifications(createdAt) WHERE pushedAt IS NULL;
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {

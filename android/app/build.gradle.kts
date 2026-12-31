@@ -5,6 +5,9 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Firebase carries order alerts. Without its file, the app works and alerts appear only inside it.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 val version = providers.gradleProperty("nearmadeVersion").getOrElse("0.1.0")
 val apiUrl = providers.gradleProperty("nearmadeApiUrl")
 val keystore = providers.environmentVariable("NEARMADE_KEYSTORE")
@@ -60,6 +63,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("androidx.appfunctions:appfunctions:1.0.0")
     ksp("androidx.appfunctions:appfunctions-compiler:1.0.0")
     testImplementation("junit:junit:4.13.2")

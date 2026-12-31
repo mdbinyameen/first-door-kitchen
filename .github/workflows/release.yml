@@ -31,6 +31,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Choose version
         run: echo "VERSION=$(node scripts/next-version.ts)" >> "$GITHUB_ENV"
+      - name: Turn on order alerts
+        if: vars.GOOGLE_SERVICES_JSON != ''
+        env: { GOOGLE_SERVICES_JSON: "${{ vars.GOOGLE_SERVICES_JSON }}" }
+        run: printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
       - name: Build the signed Play bundle
         if: env.NEARMADE_KEYSTORE_BASE64 != '' && env.NEARMADE_API_URL != ''
         env:
