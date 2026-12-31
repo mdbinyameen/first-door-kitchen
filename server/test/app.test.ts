@@ -15,7 +15,7 @@ import { openDb } from '../src/db.ts'
 let clock = new Date('2027-01-04T10:00:00Z') // a Monday
 // Each run gets its own database, removed at the end.
 const admin = await openDb()
-const name = `fdk_test_${process.pid}`
+const name = `nearmade_test_${process.pid}`
 await admin.run(`CREATE DATABASE ${name}`)
 const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'); testUrl.pathname = `/${name}`
 // Two connection pools and two servers, as in a real launch.

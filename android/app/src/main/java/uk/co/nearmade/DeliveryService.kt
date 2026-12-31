@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import android.app.NotificationChannel
 import android.app.NotificationManager

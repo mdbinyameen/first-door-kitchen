@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -98,7 +98,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     Problem(problem) { problem = null }
     fun near(on: Boolean) { Session.nearMe = on; nearMe = on; here = null }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) near(true) else problem = "Location is off for First Door. Enter a postcode, or turn location on in Settings."
+        if (allowed) near(true) else problem = "Location is off for Nearmade. Enter a postcode, or turn location on in Settings."
     }
     if (!nearMe && postcode.isEmpty()) return Page {
         item {

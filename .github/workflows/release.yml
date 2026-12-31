@@ -18,8 +18,8 @@ jobs:
     permissions: { contents: write }
     env:
       GH_TOKEN: ${{ github.token }}
-      FDK_API_URL: ${{ vars.FDK_API_URL }}
-      FDK_KEYSTORE_BASE64: ${{ secrets.FDK_KEYSTORE_BASE64 }}
+      NEARMADE_API_URL: ${{ vars.NEARMADE_API_URL }}
+      NEARMADE_KEYSTORE_BASE64: ${{ secrets.NEARMADE_KEYSTORE_BASE64 }}
       PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,25 +32,25 @@ jobs:
       - name: Choose version
         run: echo "VERSION=$(node scripts/next-version.ts)" >> "$GITHUB_ENV"
       - name: Build the signed Play bundle
-        if: env.FDK_KEYSTORE_BASE64 != '' && env.FDK_API_URL != ''
+        if: env.NEARMADE_KEYSTORE_BASE64 != '' && env.NEARMADE_API_URL != ''
         env:
-          FDK_KEYSTORE: ${{ runner.temp }}/upload.jks
-          FDK_KEYSTORE_PASSWORD: ${{ secrets.FDK_KEYSTORE_PASSWORD }}
-          FDK_KEY_ALIAS: ${{ secrets.FDK_KEY_ALIAS }}
-          FDK_KEY_PASSWORD: ${{ secrets.FDK_KEY_PASSWORD }}
+          NEARMADE_KEYSTORE: ${{ runner.temp }}/upload.jks
+          NEARMADE_KEYSTORE_PASSWORD: ${{ secrets.NEARMADE_KEYSTORE_PASSWORD }}
+          NEARMADE_KEY_ALIAS: ${{ secrets.NEARMADE_KEY_ALIAS }}
+          NEARMADE_KEY_PASSWORD: ${{ secrets.NEARMADE_KEY_PASSWORD }}
         run: |
-          base64 -d <<< "$FDK_KEYSTORE_BASE64" > "$FDK_KEYSTORE"
-          (cd android && ./gradlew bundleRelease -PfdkVersion="$VERSION" -PfdkApiUrl="$FDK_API_URL")
-          rm "$FDK_KEYSTORE"
-          cp android/app/build/outputs/bundle/release/app-release.aab "first-door-$VERSION.aab"
+          base64 -d <<< "$NEARMADE_KEYSTORE_BASE64" > "$NEARMADE_KEYSTORE"
+          (cd android && ./gradlew bundleRelease -PnearmadeVersion="$VERSION" -PnearmadeApiUrl="$NEARMADE_API_URL")
+          rm "$NEARMADE_KEYSTORE"
+          cp android/app/build/outputs/bundle/release/app-release.aab "nearmade-$VERSION.aab"
       - name: Build a test APK instead
-        if: env.FDK_KEYSTORE_BASE64 == '' || env.FDK_API_URL == ''
+        if: env.NEARMADE_KEYSTORE_BASE64 == '' || env.NEARMADE_API_URL == ''
         run: |
-          echo "::warning::No Play upload: add the signing key and FDK_API_URL (see README). Attaching a debug APK."
-          (cd android && ./gradlew assembleDebug -PfdkVersion="$VERSION")
-          cp android/app/build/outputs/apk/debug/app-debug.apk "first-door-$VERSION-debug.apk"
+          echo "::warning::No Play upload: add the signing key and NEARMADE_API_URL (see README). Attaching a debug APK."
+          (cd android && ./gradlew assembleDebug -PnearmadeVersion="$VERSION")
+          cp android/app/build/outputs/apk/debug/app-debug.apk "nearmade-$VERSION-debug.apk"
       - name: Send to Play internal testing
-        if: env.PLAY_SERVICE_ACCOUNT_JSON != '' && env.FDK_KEYSTORE_BASE64 != '' && env.FDK_API_URL != ''
-        run: node scripts/play.ts upload "first-door-$VERSION.aab" internal "${{ vars.PLAY_RELEASE_STATUS || 'draft' }}"
+        if: env.PLAY_SERVICE_ACCOUNT_JSON != '' && env.NEARMADE_KEYSTORE_BASE64 != '' && env.NEARMADE_API_URL != ''
+        run: node scripts/play.ts upload "nearmade-$VERSION.aab" internal "${{ vars.PLAY_RELEASE_STATUS || 'draft' }}"
       - name: Publish the GitHub release
-        run: gh release create "v$VERSION" first-door-* --target "$GITHUB_SHA" --generate-notes
+        run: gh release create "v$VERSION" nearmade-* --target "$GITHUB_SHA" --generate-notes

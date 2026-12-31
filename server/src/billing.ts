@@ -5,7 +5,7 @@ import { CardDeclined, type PaymentEvent, type Payments } from './stripe.ts'
 const minute = 60_000, day = 86400_000
 /** Smaller amounts wait for the next month, so card fees do not eat them. */
 const smallestInvoicePence = 500
-const terms = 'First Door Kitchen will charge this card each month for commission on cash and in-person card orders. You see the amount in the app 3 days before each charge.'
+const terms = 'Nearmade will charge this card each month for commission on cash and in-person card orders. You see the amount in the app 3 days before each charge.'
 
 function payments(c: Context): Payments {
   if (!c.payments) throw new ActionError('Payments are in test mode here, so there is nothing to set up.')
@@ -52,7 +52,7 @@ action('pay_commission', 'kitchen', false, 'Get a link where the seller can pay 
     return { url: await payments(c).commissionPage({ customer: await customer(c, k), kitchenId: k.id, pence: k.owedPence, returnUrl: returnUrl(c) }) }
   })
 
-action('get_commission', 'kitchen', true, 'What the seller owes First Door Kitchen, with each order and payment behind it. get_my_kitchen has the monthly invoices.', {}, async (_, c) => {
+action('get_commission', 'kitchen', true, 'What the seller owes Nearmade, with each order and payment behind it. get_my_kitchen has the monthly invoices.', {}, async (_, c) => {
   const k = await myKitchen(c)
   return {
     owedPence: k.owedPence,

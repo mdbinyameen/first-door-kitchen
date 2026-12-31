@@ -13,7 +13,7 @@ import CoreLocation
             group.addTask {
                 for try await update in CLLocationUpdate.liveUpdates() {
                     if update.authorizationDenied || update.authorizationDeniedGlobally || update.authorizationRestricted {
-                        throw Problem(errorDescription: "Location is off for First Door. Enter a postcode, or turn location on in Settings.")
+                        throw Problem(errorDescription: "Location is off for Nearmade. Enter a postcode, or turn location on in Settings.")
                     }
                     if let place = update.location { return rounded(place.coordinate.latitude, place.coordinate.longitude) }
                 }

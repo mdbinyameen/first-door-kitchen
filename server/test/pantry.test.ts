@@ -9,7 +9,7 @@ import { createApp } from '../src/app.ts'
 import { openDb } from '../src/db.ts'
 
 const admin = await openDb()
-const name = `fdk_pantry_${process.pid}`
+const name = `nearmade_pantry_${process.pid}`
 await admin.run(`CREATE DATABASE ${name}`)
 const url = new URL(process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'); url.pathname = `/${name}`
 const db = await openDb(url.href)

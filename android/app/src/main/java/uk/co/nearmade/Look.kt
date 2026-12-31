@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -68,7 +68,7 @@ private val smaller = Typography().run {
     )
 }
 
-@Composable fun FirstDoorTheme(content: @Composable () -> Unit) = MaterialTheme(
+@Composable fun NearmadeTheme(content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = if (isSystemInDarkTheme()) darkColorScheme(
         primary = Color(0xFF6BB8E0), onPrimary = Color(0xFF00344F), secondaryContainer = Color(0xFF26343F), onSecondaryContainer = Color(0xFFDCE6EC),
         background = Color(0xFF101A21), surface = Color(0xFF101A21), surfaceContainer = Color(0xFF1A262F),

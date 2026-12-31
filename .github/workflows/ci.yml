@@ -66,4 +66,4 @@ jobs:
       - run: |
           xcodegen
           device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcodebuild test -project FirstDoorKitchen.xcodeproj -scheme FirstDoorKitchen -destination "id=$device" CODE_SIGNING_ALLOWED=NO
+          xcodebuild test -project Nearmade.xcodeproj -scheme Nearmade -destination "id=$device" CODE_SIGNING_ALLOWED=NO

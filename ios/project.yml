@@ -1,6 +1,6 @@
-name: FirstDoorKitchen
+name: Nearmade
 options:
-  bundleIdPrefix: com.firstdoorkitchen
+  bundleIdPrefix: uk.co.nearmade
   deploymentTarget: { iOS: "26.0" }
 settings:
   base:
@@ -8,36 +8,36 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    FDK_API_URL: "http://localhost:8420"
+    NEARMADE_API_URL: "http://localhost:8420"
 targets:
-  FirstDoorKitchen:
+  Nearmade:
     type: application
     platform: iOS
     sources: [App]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.firstdoorkitchen.app
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.nearmade.app
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: First Door
+        CFBundleDisplayName: Nearmade
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        FDKApiURL: $(FDK_API_URL)
+        NearmadeApiURL: $(NEARMADE_API_URL)
         UILaunchScreen: {}
         UIBackgroundModes: [location]
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         NSCameraUsageDescription: Takes photos of your dishes and your kitchen.
         NSLocationWhenInUseUsageDescription: Finds kitchens near you. If you sell, it also shows a buyer where their delivery is, only while you are delivering.
-  FirstDoorKitchenTests:
+  NearmadeTests:
     type: bundle.unit-test
     platform: iOS
     sources: [Tests]
     settings: { base: { GENERATE_INFOPLIST_FILE: YES } }
-    dependencies: [{ target: FirstDoorKitchen }]
+    dependencies: [{ target: Nearmade }]
 schemes:
-  FirstDoorKitchen:
-    build: { targets: { FirstDoorKitchen: all } }
-    test: { targets: [FirstDoorKitchenTests] }
+  Nearmade:
+    build: { targets: { Nearmade: all } }
+    test: { targets: [NearmadeTests] }

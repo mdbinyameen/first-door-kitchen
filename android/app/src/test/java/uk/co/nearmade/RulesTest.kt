@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals

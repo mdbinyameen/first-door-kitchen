@@ -1,8 +1,8 @@
-# First Door Kitchen
+# Nearmade
 
 UK marketplace for home-cooked food. We provide only the app. Sellers are the food businesses, and hold the registration, certificates and insurance.
 
-Before changing or explaining anything here, load the `first-door-kitchen` skill. `README.md` covers running, hosting, payments and releases.
+Before changing or explaining anything here, load the `nearmade` skill. `README.md` covers running, hosting, payments and releases.
 
 ## Rules
 

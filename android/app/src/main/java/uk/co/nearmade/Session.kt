@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import android.app.Application
 import android.content.Context
@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
-class FirstDoorApp : Application() {
+class NearmadeApp : Application() {
     override fun onCreate() { super.onCreate(); Session.start(this) }
 }
 
@@ -76,7 +76,7 @@ object Session {
             val error = runCatching { (Json.parseToJsonElement(connection.errorStream.bufferedReader().readText()) as JsonObject)["error"]!!.jsonPrimitive.content }
             throw ApiException(error.getOrDefault("Something went wrong. Try again."), status)
         } catch (e: IOException) {
-            throw ApiException("Can't reach First Door Kitchen. Check your connection and try again.")
+            throw ApiException("Can't reach Nearmade. Check your connection and try again.")
         } finally { connection.disconnect() }
     }
 

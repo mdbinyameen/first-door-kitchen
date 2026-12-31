@@ -1,6 +1,6 @@
 import SwiftUI
 
-@main struct FirstDoorApp: App {
+@main struct NearmadeApp: App {
     @State private var session = Session.shared
     var body: some Scene {
         WindowGroup {

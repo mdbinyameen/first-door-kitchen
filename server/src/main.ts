@@ -7,7 +7,7 @@ import { seedDemo } from './demo.ts'
 import { stripePayments } from './stripe.ts'
 
 const port = Number(process.env.PORT ?? 8420)
-const baseUrl = (process.env.FDK_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, '')
+const baseUrl = (process.env.NEARMADE_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, '')
 const { STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET } = process.env
 if (STRIPE_SECRET_KEY && !(STRIPE_WEBHOOK_SECRET && STRIPE_CONNECT_WEBHOOK_SECRET)) throw new Error('Set STRIPE_WEBHOOK_SECRET and STRIPE_CONNECT_WEBHOOK_SECRET, or paid orders would never reach the kitchen.')
 // Without Stripe the payment page takes no money, so a public launch must have it.
@@ -15,11 +15,11 @@ if (process.env.NODE_ENV === 'production' && !STRIPE_SECRET_KEY) throw new Error
 const payments = STRIPE_SECRET_KEY ? stripePayments(STRIPE_SECRET_KEY, [STRIPE_WEBHOOK_SECRET!, STRIPE_CONNECT_WEBHOOK_SECRET!]) : undefined
 
 // Set even if empty, so a mistake lets nobody in instead of everybody.
-const trial = process.env.FDK_TRIAL?.split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
-if (trial && (STRIPE_SECRET_KEY || process.env.FDK_DEMO)) throw new Error('FDK_TRIAL cannot run with Stripe or demo data. A trial takes no money, and demo passwords are public.')
+const trial = process.env.NEARMADE_TRIAL?.split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
+if (trial && (STRIPE_SECRET_KEY || process.env.NEARMADE_DEMO)) throw new Error('NEARMADE_TRIAL cannot run with Stripe or demo data. A trial takes no money, and demo passwords are public.')
 
 const db = await openDb()
-if (process.env.FDK_DEMO) await seedDemo(db, baseUrl)
+if (process.env.NEARMADE_DEMO) await seedDemo(db, baseUrl)
 const server = createApp({ db, baseUrl, payments, trial })
 const everyMinute = async () => {
   await cancelUnanswered(server.context()).catch(error => console.error('Unanswered orders were not checked:', error))
@@ -28,4 +28,4 @@ const everyMinute = async () => {
   setTimeout(everyMinute, 60_000)
 }
 void everyMinute()
-server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`First Door Kitchen: ${baseUrl}`))
+server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`Nearmade: ${baseUrl}`))

@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import android.Manifest
 import androidx.activity.compose.BackHandler
@@ -220,7 +220,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             }
         }
     }
-    Problem("Turn on location for First Door in Settings so the buyer can follow the delivery.".takeIf { refused }) { refused = false }
+    Problem("Turn on location for Nearmade in Settings so the buyer can follow the delivery.".takeIf { refused }) { refused = false }
 }
 
 @Composable private fun KitchenForm(k: Kitchen?, done: () -> Unit) {

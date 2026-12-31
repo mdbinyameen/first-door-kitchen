@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
-@testable import FirstDoorKitchen
+@testable import Nearmade
 
 struct RulesTests {
     @Test func coloursResolveOffTheMainThread() async {

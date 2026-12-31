@@ -1,5 +1,5 @@
 {
-  "name": "first-door-kitchen",
+  "name": "nearmade",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,10 +7,10 @@
     "node": ">=24"
   },
   "bin": {
-    "fdk": "src/cli.ts"
+    "nearmade": "src/cli.ts"
   },
   "scripts": {
-    "dev": "FDK_DEMO=1 node --env-file-if-exists=.env src/main.ts",
+    "dev": "NEARMADE_DEMO=1 node --env-file-if-exists=.env src/main.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc"
   },
