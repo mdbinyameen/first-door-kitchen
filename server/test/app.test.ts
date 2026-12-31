@@ -9,6 +9,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { allergenNames, answerTime, cancelUnanswered } from '../src/actions.ts'
 import { writeDraft, type Draft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
+import { resetLink } from '../src/auth.ts'
 import { openDb } from '../src/db.ts'
 
 let clock = new Date('2027-01-04T10:00:00Z') // a Monday
@@ -419,6 +420,24 @@ test('a surprise bag shows every possible allergen, sells out, and is collected 
   } finally { clock = before }
   await ok('pause_orders', { paused: false }, seller)
   await ok('set_dish_active', { dishId: nutty.id, active: false }, seller)
+})
+
+test('a reset link changes the password once and signs out every device', async () => {
+  const old = await account('forgetful')
+  const replaced = await resetLink(db, base, 'forgetful@example.com'), link = await resetLink(db, base, ' Forgetful@example.com ')
+  const choose = (link: string, password: string) => fetch(link, { method: 'POST', body: new URLSearchParams({ password }) })
+  const signIn = async (password: string) => (await post('/auth/sign-in', { email: 'forgetful@example.com', password })).status
+  assert.equal((await fetch(link)).status, 200) // Opening it does not use it up.
+  assert.equal((await choose(link, 'short')).status, 400)
+  assert.equal((await choose(replaced, 'brand-new-pass')).status, 410)
+  assert.equal(await signIn('long-enough-1'), 200)
+  const together = await Promise.all([choose(link, 'brand-new-pass'), choose(link, 'brand-new-pass')])
+  assert.deepEqual(together.map(r => r.status).sort(), [200, 410])
+  assert.equal(await signIn('long-enough-1'), 401)
+  assert.equal(await signIn('brand-new-pass'), 200)
+  await fails('get_updates', {}, old, /expired/)
+  await fails('get_updates', {}, link.split('/').pop(), /expired/)
+  await assert.rejects(resetLink(db, base, 'nobody@example.com'), /No account/)
 })
 
 test('repeated wrong passwords are slowed down', async () => {

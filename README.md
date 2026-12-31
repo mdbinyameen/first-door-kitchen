@@ -43,6 +43,8 @@ Everything else waits for staff with the reason. Listings are checked again ever
 
 Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review`, `fdk get_kitchen_document` and `fdk review_kitchen`.
 
+If someone forgets their password, first make sure the request is really from them. Then run `node src/reset-link.ts them@example.com` and send them the link. It works once, within 24 hours, and signs them out everywhere.
+
 ## Finding kitchens
 
 Buyers use their phone's location or type a postcode, then choose from a list, nearest first. The phone rounds its location to about 1 km before sending it, and the server does not store it.
@@ -137,7 +139,7 @@ gh variable set FDK_API_URL --body https://your-server
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
 - Nobody reads uploaded certificates unless a kitchen needs staff, and the public list does not prove that the seller is the business they name. A dishonest seller could type another business's name. Look at `get_kitchen_document` now and then.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.
-- Email addresses are not verified, and there is no password reset.
+- Email addresses are not verified. Password reset links are made by staff, because the server cannot send email yet.
 - Reports to HMRC, terms, a privacy policy and platform liability need professional advice.
 
 ## Copyright

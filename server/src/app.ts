@@ -6,7 +6,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import * as z from 'zod/v4'
 import { ActionError, actions, orderForPayment, payOrder, runAction, type Context, type Scope, type User } from './actions.ts'
-import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue, signIn, signUp, userFor } from './auth.ts'
+import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue, resetPassword, signIn, signUp, userFor } from './auth.ts'
 import { paymentEvent, startPayment } from './billing.ts'
 import { findFoodBusinesses as searchHygieneList } from './checks.ts'
 import './money.ts'
@@ -217,6 +217,17 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
     }
     if (path === '/done') {
       return send(res, 200, url.searchParams.has('again') ? page('This link has expired', '<p>Go back to the app and open it again.</p>') : page('Finished here', '<p>You can return to the app.</p>'))
+    }
+
+    if (path.startsWith('/reset/')) {
+      let problem = '', status = 200
+      if (post) try {
+        await resetPassword(db, path.slice(7), (await readBody(req)).password)
+        return send(res, 200, page('Password changed', '<p>Go back to the app and sign in with your new password.</p>'))
+      } catch (error) { if (!(error instanceof ActionError)) throw error; problem = error.message; status = error.status }
+      return send(res, status, page('Choose a new password', `${problem && `<p class="warn" role="alert">${escape(problem)}</p>`}
+        <form method="post"><label>New password, at least 10 characters<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+        <button>Save password</button></form>`))
     }
 
     if (path.startsWith('/pay/')) {
