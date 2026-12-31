@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -47,14 +48,25 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.launch
+
+/** A step smaller than the Android defaults, so more food fits on a screen. Sizes still follow the phone's text setting. */
+private val smaller = Typography().run {
+    fun TextStyle.of(size: Int, line: Int) = copy(fontSize = size.sp, lineHeight = line.sp, letterSpacing = 0.sp)
+    copy(
+        displaySmall = displaySmall.of(28, 34), headlineLarge = headlineLarge.of(28, 34), headlineMedium = headlineMedium.of(22, 28),
+        titleLarge = titleLarge.of(18, 24), titleMedium = titleMedium.of(15, 20), bodyLarge = bodyLarge.of(14, 20), bodyMedium = bodyMedium.of(13, 18), labelLarge = labelLarge.of(13, 18),
+    )
+}
 
 @Composable fun FirstDoorTheme(content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = if (isSystemInDarkTheme()) darkColorScheme(
@@ -64,6 +76,7 @@ import kotlinx.coroutines.launch
         primary = Color(0xFF0B5D8A), secondaryContainer = Color(0xFFDCE6EC), onSecondaryContainer = Color(0xFF17324D),
         background = Color.White, surface = Color.White, surfaceContainer = Color(0xFFEEF3F6), onSurface = Color(0xFF17324D), onBackground = Color(0xFF17324D),
     ),
+    typography = smaller,
     content = content,
 )
 

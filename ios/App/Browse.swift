@@ -57,7 +57,7 @@ struct BrowseView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 8) { ForEach(FoodType.allCases) { FoodPicture(url: nil, type: $0.rawValue).aspectRatio(1, contentMode: .fit) } }
-            Text("Home-cooked food from around the corner").font(.largeTitle.bold())
+            Text("Home-cooked food from around the corner").font(.title.bold())
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.")
             TextField("Your postcode", text: $typed).textFieldStyle(.roundedBorder).textContentType(.postalCode)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.search).onSubmit(start)
@@ -210,7 +210,7 @@ struct KitchenView: View {
                 Section {
                     FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category).frame(height: 220).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                     HStack {
-                        VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.title.bold()); Text(kitchen.cuisine).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.title2.bold()); Text(kitchen.cuisine).foregroundStyle(.secondary) }
                         Spacer()
                         if session.signedIn {
                             Button(kitchen.following ? "Remove from favourites" : "Add to favourites and get alerts", systemImage: kitchen.following ? "heart.fill" : "heart") {
