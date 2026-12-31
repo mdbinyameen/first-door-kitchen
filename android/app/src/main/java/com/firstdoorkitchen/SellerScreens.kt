@@ -48,7 +48,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     var kitchen by remember { mutableStateOf<Kitchen?>(null) }
     var orders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
-    var form by rememberSaveable { mutableStateOf("") } // "settings", "documents", "pantry", "dish:" or "dish:<id>"
+    var form by rememberSaveable { mutableStateOf("") } // "settings", "documents", "pantry", "money", "dish:" or "dish:<id>"
     var message by rememberSaveable { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -68,6 +68,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         form == "settings" -> return KitchenForm(kitchen, done)
         form == "documents" -> return DocumentsForm(done)
         form == "pantry" -> return PantryScreen(done)
+        form == "money" -> return MoneyScreen(done)
         form.startsWith("dish:") -> return DishForm(kitchen?.dishes?.find { it.id == form.removePrefix("dish:") }, done)
     }
     val k = kitchen ?: return Page {
@@ -121,7 +122,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         }
         item {
             Button({ form = "dish:" }) { Text("Add a dish") }
-            OutlinedButton({ form = "pantry" }, Modifier.padding(top = 8.dp)) { Text("Stock and recipes") }
+            Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { OutlinedButton({ form = "pantry" }) { Text("Stock and recipes") }; OutlinedButton({ form = "money" }) { Text("Money") } }
             if (k.status == "live") {
                 Heading("Last call")
                 Field("Orders close at 6pm today", message) { message = it }

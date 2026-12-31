@@ -50,6 +50,7 @@ struct SellerView: View {
                         }
                         Button("Add a dish", systemImage: "plus") { sheet = .dish(nil) }
                         NavigationLink { PantryView() } label: { Label("Stock and recipes", systemImage: "carrot") }
+                        NavigationLink { MoneyView() } label: { Label("Money", systemImage: "sterlingsign.circle") }
                     }
                     if kitchen.testMode == false { GettingPaid(kitchen: kitchen, problem: $problem) }
                     Section("Totals") {
