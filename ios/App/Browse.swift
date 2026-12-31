@@ -138,6 +138,12 @@ struct BrowseView: View {
 }
 
 extension Kitchen {
+    struct MenuSection: Identifiable { let id: String, dishes: [Dish] }
+    /// The menu in parts, ready-now food first.
+    var sections: [MenuSection] {
+        ([MenuSection(id: "🛍️ Ready now", dishes: dishes.filter { $0.bag != nil })]
+            + FoodType.allCases.map { type in MenuSection(id: "\(type.emoji) \(type.label)", dishes: dishes.filter { $0.bag == nil && $0.category == type.rawValue }) }).filter { !$0.dishes.isEmpty }
+    }
     /// A kitchen without its own picture shows its food instead.
     var bannerUrl: URL? { photoUrl ?? dishes.lazy.compactMap(\.photoUrl).first }
     var practical: String {
@@ -171,12 +177,35 @@ struct KitchenView: View {
     let kitchenId: String
     @State private var kitchen: Kitchen?
     @State private var replacing: Dish?
+    @State private var onScreen: Set<String> = []
+    @State private var tapped: String?
+    @State private var pastTabs = false
     @State private var problem: String?
     @State private var reporting = false
     @State private var report = ""
 
     var body: some View {
-        List {
+        ScrollViewReader { reader in page(reader) }
+    }
+    /// Moves with scrolling. A tap wins until the next scroll, because a short last section may not reach the top.
+    private func tabs(_ sections: [Kitchen.MenuSection], _ reader: ScrollViewProxy) -> some View {
+        let current = tapped ?? sections.first { $0.dishes.contains { onScreen.contains($0.id) } }?.id ?? sections.first?.id
+        return ScrollViewReader { row in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(sections) { section in
+                        Button { tapped = section.id; withAnimation { reader.scrollTo(section.dishes[0].id, anchor: UnitPoint(x: 0, y: 0.12)) } } label: {
+                            Text(section.id).fontWeight(.medium).padding(.horizontal, 14).frame(minHeight: 44)
+                                .foregroundStyle(section.id == current ? Color(.systemBackground) : .primary).background(section.id == current ? Color.doorBlue : Color.step, in: .capsule)
+                        }.buttonStyle(.plain).accessibilityAddTraits(section.id == current ? .isSelected : []).id(section.id)
+                    }
+                }.padding(.horizontal)
+            }.onChange(of: current) { withAnimation { row.scrollTo(current) } }
+        }.sensoryFeedback(.selection, trigger: tapped)
+    }
+    private func page(_ reader: ScrollViewProxy) -> some View {
+        let sections = kitchen?.sections ?? []
+        return List {
             if let kitchen {
                 Section {
                     FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category).frame(height: 220).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -192,11 +221,16 @@ struct KitchenView: View {
                     Text(kitchen.about)
                     KitchenFacts(kitchen: kitchen, all: true)
                 }
-                Section("Menu") { ForEach(kitchen.dishes) { dish in
+                if sections.count > 1 {
+                    Section { tabs(sections, reader).onScrollVisibilityChange(threshold: 0.1) { pastTabs = !$0 }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+                }
+                ForEach(sections) { section in Section(section.id) { ForEach(section.dishes) { dish in
                     DishRow(dish: dish, count: Basket.shared.count(dish.id, in: kitchenId)) {
                         if Basket.shared.count(dish.id, in: kitchenId) > 0 || Basket.shared.takes(dish, from: kitchenId) { Basket.shared.set(dish.id, $0, from: kitchen) } else { replacing = dish }
                     }
-                } }
+                    .id(dish.id)
+                    .onScrollVisibilityChange(threshold: 0.6) { if $0 { onScreen.insert(dish.id) } else { onScreen.remove(dish.id) } }
+                } } }
                 if let reviews = kitchen.reviews, !reviews.isEmpty {
                     Section("Reviews") { ForEach(reviews.indices, id: \.self) { i in
                         VStack(alignment: .leading) { Text("\(reviews[i].rating) out of 5").font(.headline); if !reviews[i].comment.isEmpty { Text(reviews[i].comment) } }
@@ -207,6 +241,8 @@ struct KitchenView: View {
                 } footer: { Text("The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.") }
             }
         }
+        .onScrollPhaseChange { _, phase in if phase == .interacting { tapped = nil } }
+        .overlay(alignment: .top) { if pastTabs && sections.count > 1 { tabs(sections, reader).padding(.vertical, 6).background(.bar) } }
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if kitchen == nil { ProgressView() } }
         .basketBar()

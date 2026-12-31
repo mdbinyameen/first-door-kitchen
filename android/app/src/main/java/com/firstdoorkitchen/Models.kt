@@ -96,6 +96,10 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
         rating?.let { "${String.format(Locale.UK, "%.1f", it)} from $reviewCount reviews" },
     ).joinToString()
 
+    /** The menu in parts, ready-now food first. */
+    val sections: List<Pair<String, List<Dish>>> get() = (listOf("🛍️ Ready now" to dishes.filter { it.bag != null }) +
+        foodTypes.map { (key, emoji, label) -> "$emoji $label" to dishes.filter { it.bag == null && it.category == key } }).filter { it.second.isNotEmpty() }
+
     /** The first moment this kitchen can take an order. */
     fun firstSlot(now: ZonedDateTime = ZonedDateTime.now()): ZonedDateTime? {
         val earliest = now.withZoneSameInstant(ukTime).plusHours(noticeHours.toLong()).plusMinutes(5)
