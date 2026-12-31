@@ -1,6 +1,6 @@
 import { randomUUID, randomBytes, randomInt } from 'node:crypto'
 import * as z from 'zod/v4'
-import type { Draft, RecipeDraft } from './ai.ts'
+import type { Bill, Draft, RecipeDraft } from './ai.ts'
 import type { Db, Row } from './db.ts'
 import type { Payments } from './stripe.ts'
 import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
@@ -18,6 +18,7 @@ export type Context = {
   findPostcode: (postcode: string) => Promise<{ lat: number; lng: number }>
   writeDraft: (from: { photo?: Buffer; notes?: string }) => Promise<Draft>
   writeRecipe: (from: { name: string; description: string; ingredients: string; portions: number; stock: string[] }) => Promise<RecipeDraft>
+  readBill: (from: { photo: Buffer; stock: string[] }) => Promise<Bill>
   /** Missing means test mode: orders are confirmed without taking money. */
   payments?: Payments
 }
@@ -78,7 +79,7 @@ const accepted = (c: Context, k: Row) => (JSON.parse(k.accepts) as PayWith[]).fi
 export const pounds = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
 export const diets = ['vegetarian', 'vegan', 'halal'] as const
-const photo = z.string().max(2_000_000).describe('A JPEG photo as base64, up to 1.5 MB. Location and other hidden details are removed. Leave out to keep the current photo.')
+export const photo = z.string().max(2_000_000).describe('A JPEG photo as base64, up to 1.5 MB. Location and other hidden details are removed. Leave out to keep the current photo.')
 
 const id = z.string().min(1).max(64)
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour time, for example 17:30')

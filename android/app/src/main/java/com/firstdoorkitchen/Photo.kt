@@ -123,11 +123,11 @@ object PhotoPolish {
 
 fun ByteArray.base64(): String = Base64.encodeToString(this, Base64.NO_WRAP)
 
-@Composable fun PhotoField(title: String, current: String?, jpeg: ByteArray?, onChange: (ByteArray) -> Unit) {
+@Composable fun PhotoField(title: String, current: String?, jpeg: ByteArray?, polish: Boolean = true, onChange: (ByteArray) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var versions by remember { mutableStateOf<PhotoPolish.Versions?>(null) }
-    var improve by rememberSaveable { mutableStateOf(true) }
+    var improve by rememberSaveable { mutableStateOf(polish) }
     var working by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     // Kept as text, because Android may close the app while the camera is open.
@@ -144,8 +144,8 @@ fun ByteArray.base64(): String = Base64.encodeToString(this, Base64.NO_WRAP)
     Heading(title)
     if (jpeg != null) AsyncImage(jpeg, "Your photo", Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
     else if (current != null) FoodPicture(current, Modifier.fillMaxWidth().height(220.dp))
-    if (working) Quiet("Improving your photo")
-    versions?.let { made ->
+    if (working) Quiet(if (polish) "Improving your photo" else "Getting your photo ready")
+    versions?.takeIf { polish }?.let { made ->
         Toggle("Improve light and background", improve) { improve = it; onChange(if (it) made.better else made.plain) }
         Quiet("Only the light, colour and background change. The food stays as you cooked it.")
     }

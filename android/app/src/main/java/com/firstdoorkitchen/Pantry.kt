@@ -61,7 +61,7 @@ fun measured(amount: Double, unit: String): String = Measure.of(amount, unit).le
 fun toUnits(text: String, measure: Measure): Double =
     text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }?.times(measure.times) ?: throw ApiException("Enter amounts like 500 or 1.5.")
 
-@Composable private fun Units(measure: Measure, among: List<Measure> = Measure.entries, onChange: (Measure) -> Unit) = Box {
+@Composable fun Units(measure: Measure, among: List<Measure> = Measure.entries, onChange: (Measure) -> Unit) = Box {
     var open by remember { mutableStateOf(false) }
     TextButton({ open = true }, Modifier.width(80.dp).heightIn(min = 48.dp)) { Text(measure.label) }
     DropdownMenu(open, { open = false }) { among.forEach { DropdownMenuItem({ Text(it.label) }, { onChange(it); open = false }) } }

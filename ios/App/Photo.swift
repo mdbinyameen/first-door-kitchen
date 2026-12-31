@@ -58,6 +58,8 @@ struct FoodPicture: View {
 struct PhotoField: View {
     let title: String, current: URL?
     @Binding var jpeg: Data?
+    /// Off for bills, where a softened background would spoil the text.
+    var polish = true
     @State private var picked: PhotosPickerItem?
     @State private var versions: PhotoPolish.Versions?
     @State private var improve = true
@@ -69,12 +71,12 @@ struct PhotoField: View {
         Section {
             if let shown = jpeg.flatMap(UIImage.init(data:)) {
                 Color.clear.frame(height: 220).overlay { Image(uiImage: shown).resizable().scaledToFill() }.clipped().listRowInsets(EdgeInsets()).accessibilityLabel("Your photo")
-                Toggle("Improve light and background", isOn: $improve)
+                if polish { Toggle("Improve light and background", isOn: $improve) }
             } else if let current { FoodPicture(url: current).frame(height: 220).listRowInsets(EdgeInsets()) }
-            if working { HStack { ProgressView(); Text("Improving your photo") } }
+            if working { HStack { ProgressView(); Text(polish ? "Improving your photo" : "Getting your photo ready") } }
             if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { camera = true } }
             PhotosPicker(selection: $picked, matching: .images) { Label("Choose a photo", systemImage: "photo") }
-        } header: { Text(title) } footer: { if jpeg != nil { Text("Only the light, colour and background change. The food stays as you cooked it.") } }
+        } header: { Text(title) } footer: { if polish, jpeg != nil { Text("Only the light, colour and background change. The food stays as you cooked it.") } }
         .onChange(of: improve) { jpeg = improve ? versions?.better : versions?.plain }
         .onChange(of: picked) { _, item in
             guard let item else { return }
@@ -89,7 +91,7 @@ struct PhotoField: View {
         do {
             let made = try await PhotoPolish.versions(of: data)
             versions = made
-            jpeg = improve ? made.better : made.plain
+            jpeg = polish && improve ? made.better : made.plain
         } catch { problem = error.localizedDescription }
     }
 }
