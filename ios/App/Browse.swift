@@ -238,7 +238,7 @@ struct KitchenView: View {
                 }
                 Section {
                     if session.signedIn { Button("Report a problem", role: .destructive) { reporting = true } }
-                } footer: { Text("The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.") }
+                } footer: { Text((kitchen.hygieneRating != nil ? "The hygiene rating comes from the Food Standards Agency. " : "") + "The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.") }
             }
         }
         .onScrollPhaseChange { _, phase in if phase == .interacting { tapped = nil } }
@@ -252,11 +252,16 @@ struct KitchenView: View {
         } message: { _ in Text(Basket.shared.kitchen?.id == kitchenId ? "Food that is ready now needs its own order." : "Your basket has food from \(Basket.shared.kitchen?.name ?? ""). Each order goes to one kitchen.") }
         .alert("Report this kitchen", isPresented: $reporting) {
             TextField("What happened?", text: $report)
-            Button("Send report") { Task { do { try await session.run("report_kitchen", ["kitchenId": kitchenId, "reason": report]); report = "" } catch { problem = error.localizedDescription } } }
+            Button("Send: someone became ill") { send("illness") }
+            Button("Send: allergy problem") { send("allergy") }
+            Button("Send: something else") { send("other") }
             Button("Cancel", role: .cancel) {}
         }
         .task { await load() }
         .failure($problem)
+    }
+    private func send(_ kind: String) {
+        Task { do { try await session.run("report_kitchen", ["kitchenId": kitchenId, "kind": kind, "reason": report]); report = "" } catch { problem = error.localizedDescription } }
     }
     private func load() async {
         do {
@@ -314,6 +319,7 @@ struct KitchenFacts: View {
         Flow {
             if k.paused == true { fact("hourglass", "Busy today", "Busy, no new orders today") }
             if let rating = k.rating.map({ $0.formatted(.number.precision(.fractionLength(1))) }) { fact("star.fill", "\(rating) (\(k.reviewCount))", "Rated \(rating) from \(k.reviewCount) reviews") }
+            if let hygiene = k.hygieneRating { fact("fork.knife", "Hygiene: \(hygiene)", "Food hygiene rating: \(hygiene)") }
             if let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
             if !k.offersDelivery || all { fact("bag", "Pickup", "Pickup around \(k.area)") }
             if k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free" : pounds(k.deliveryFeePence), "Delivery for \(pounds(k.deliveryFeePence))") }

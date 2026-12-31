@@ -1,6 +1,7 @@
 import { randomUUID, randomBytes, randomInt } from 'node:crypto'
 import * as z from 'zod/v4'
 import type { Bill, Draft, RecipeDraft } from './ai.ts'
+import type { FoodBusiness } from './checks.ts'
 import type { Db, Row } from './db.ts'
 import type { Payments } from './stripe.ts'
 import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
@@ -19,6 +20,8 @@ export type Context = {
   writeDraft: (from: { photo?: Buffer; notes?: string }) => Promise<Draft>
   writeRecipe: (from: { name: string; description: string; ingredients: string; portions: number; stock: string[] }) => Promise<RecipeDraft>
   readBill: (from: { photo: Buffer; stock: string[] }) => Promise<Bill>
+  /** Food businesses with a similar name in one postcode area, from the public hygiene list. */
+  findFoodBusinesses: (name: string, area: string) => Promise<FoodBusiness[]>
   /** Missing means test mode: orders are confirmed without taking money. */
   payments?: Payments
 }
@@ -74,16 +77,16 @@ const commissionRate = 0.1
 /** At this much owed commission, a kitchen can only take online payments. */
 const owedLimitPence = 5000
 /** What a buyer can use now. */
-const accepted = (c: Context, k: Row) => (JSON.parse(k.accepts) as PayWith[]).filter(way => way === 'online' ? !c.payments || k.stripeReady
+export const accepted = (c: Context, k: Row) => (JSON.parse(k.accepts) as PayWith[]).filter(way => way === 'online' ? !c.payments || k.stripeReady
   : k.owedPence < owedLimitPence && !k.overdue && (!c.payments || k.cardId))
 export const pounds = (pence: number) => `£${(pence / 100).toFixed(2)}`
 
 export const diets = ['vegetarian', 'vegan', 'halal'] as const
 export const photo = z.string().max(2_000_000).describe('A JPEG photo as base64, up to 1.5 MB. Location and other hidden details are removed. Leave out to keep the current photo.')
 
-const id = z.string().min(1).max(64)
+export const id = z.string().min(1).max(64)
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour time, for example 17:30')
-const text = (max: number) => z.string().trim().min(1).max(max)
+export const text = (max: number) => z.string().trim().min(1).max(max)
 
 export async function runAction(name: string, input: unknown, context: Context) {
   const found = actions.find(a => a.name === name)
@@ -114,6 +117,15 @@ export const notify = (c: Context, userId: string, title: string, body: string, 
     id: randomUUID(), userId, title, body,
     orderId: link.orderId ?? null, kitchenId: link.kitchenId ?? null, createdAt: c.now().getTime(),
   })
+
+export const ratingLabel = (rating: string) => ({
+  Pass: 'Pass', PassandEatSafe: 'Pass and Eat Safe', AwaitingInspection: 'awaiting inspection', AwaitingPublication: 'awaiting publication', ImprovementRequired: 'Improvement Required', Exempt: 'exempt',
+})[rating] ?? `${rating} out of 5`
+
+
+export async function notifyStaff(c: Context, k: Row, notes: string[]) {
+  for (const { id } of await c.db.all('SELECT id FROM users WHERE isAdmin = 1')) await notify(c, id, `Check ${k.name}`, notes.join(' '), { kitchenId: k.id })
+}
 
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const rad = Math.PI / 180
@@ -181,7 +193,7 @@ function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
     offersDelivery: !!k.offersDelivery, deliveryRadiusKm: k.deliveryRadiusKm,
     deliveryFeePence: k.deliveryFeePence, minimumOrderPence: k.minimumOrderPence,
     accepts: accepted(c, k), payInPersonUpToPence: k.payInPersonUpToPence, paused: k.pausedUntil > c.now().getTime(),
-    documentsProvided: !!k.registrationRef, rating: k.rating as number | null, reviewCount: k.reviewCount as number, following: k.following as boolean,
+    documentsProvided: !!k.registrationRef, hygieneRating: k.foodRating ? ratingLabel(k.foodRating) : null, rating: k.rating as number | null, reviewCount: k.reviewCount as number, following: k.following as boolean,
   }
 }
 
@@ -395,6 +407,7 @@ export const payOrder = (c: Context, payToken: string) => atomically(c, async c 
   await orderPlaced(c, order, (await liveKitchen(c, order.kitchenId)).ownerId)
 })
 const hour = 3600_000
+export const day = 24 * hour
 /** Same-day orders get 2 hours, later days and big orders 6. Nothing runs out between 22:00 and 10:00, and the buyer always keeps half the time to eat elsewhere. */
 export function answerTime(placed: Date, order: Row) {
   const portions = (JSON.parse(order.items) as Row[]).reduce((sum, i) => sum + i.quantity, 0)
@@ -492,8 +505,9 @@ action('get_updates', 'order', true, "What needs the signed-in person's attentio
       const ways = JSON.parse(k.accepts) as PayWith[]
       const { dishes, noPhoto } = (await c.db.get('SELECT COUNT(*) dishes, COUNT(*) FILTER (WHERE photoId IS NULL) noPhoto FROM dishes WHERE kitchenId = ? AND active = 1 AND bagUntil IS NULL', k.id))!
       if (k.status === 'suspended') task('status', 'Kitchen suspended', 'Paused', 'stopped')
-      if (k.status === 'pending') task('status', 'Documents', 'Being checked', 'doing')
+      if (k.status === 'pending') task('status', k.reportHold ? 'Kitchen paused' : 'Documents', 'Being checked', 'doing')
       if (k.status === 'draft') task('status', 'Documents', 'Send')
+      if (k.status === 'live' && k.documentsExpire <= londonTime(new Date(now + 30 * day)).day) task('status', 'Documents', k.documentsExpire < londonTime(c.now()).day ? 'Expired' : 'Renew')
       if (k.overdue) task('overdue', `${pounds(k.owedPence)} commission`, 'Pay')
       if (c.payments && ways.includes('online') && !k.stripeReady) task('bank', 'Bank account', 'Connect')
       if (c.payments && ways.some(way => way !== 'online') && !k.cardId) task('card', 'Card for commission', 'Save')
@@ -533,11 +547,22 @@ action('review_order', 'order', false, 'Rate a completed order from 1 to 5.',
   })
 
 action('report_kitchen', 'order', false, 'Report a food safety, allergen or conduct problem to First Door Kitchen staff.',
-  { kitchenId: id, reason: text(1000) }, async (input, c) => {
-    if (!await c.db.get('SELECT 1 FROM kitchens WHERE id = ?', input.kitchenId)) throw new ActionError('Kitchen not found.', 404)
-    await insert(c.db, 'reports', { id: randomUUID(), userId: c.user.id, kitchenId: input.kitchenId, reason: input.reason, createdAt: c.now().getTime() })
+  { kitchenId: id, kind: z.enum(['illness', 'allergy', 'other']).default('other').describe('illness = someone became ill, allergy = a reaction or wrong allergen answer'), reason: text(1000) }, (input, c) => atomically(c, async c => {
+    const now = c.now().getTime()
+    const k = await c.db.get(`SELECT * FROM kitchens WHERE id = ? ${hold}`, input.kitchenId)
+    if (!k) throw new ActionError('Kitchen not found.', 404)
+    await insert(c.db, 'reports', { id: randomUUID(), userId: c.user.id, ...input, createdAt: now })
+    if (input.kind === 'other') return { reported: true }
+    // Only someone who had food from this kitchen can pause it, so a rival cannot close it for free.
+    const ate = await c.db.get("SELECT 1 FROM orders WHERE buyerId = ? AND kitchenId = ? AND status IN ('ready', 'out_for_delivery', 'completed') AND createdAt > ?", c.user.id, k.id, now - 30 * day)
+    const note = 'A buyer reported a serious problem. Our staff are looking into it.'
+    if (ate && ['live', 'pending'].includes(k.status)) {
+      await update(c.db, 'kitchens', k.id, { status: 'pending', reportHold: 1, checkNotes: JSON.stringify([note]) })
+      if (!k.reportHold) await notify(c, k.ownerId, 'Your kitchen is paused', note, { kitchenId: k.id })
+    }
+    await notifyStaff(c, k, [`Report of ${input.kind === 'illness' ? 'illness' : 'an allergy problem'}: ${input.reason}`])
     return { reported: true }
-  })
+  }))
 
 action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status, settings, full menu, order counts and sales.", {},
   async (_, c) => {
@@ -548,7 +573,7 @@ action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status,
       accepts: JSON.parse(k.accepts) as PayWith[], owedPence: k.owedPence, owedLimitPence, freeOrdersLeft: k.freeOrdersLeft,
       testMode: !c.payments, onlinePaymentsReady: !!k.stripeReady, commissionCardSaved: !!k.cardId, commissionOverdue: !!k.overdue,
       invoices: await c.db.all("SELECT month, pence, status, chargeAt FROM invoices WHERE kitchenId = ? AND status != 'replaced' ORDER BY month DESC LIMIT 12", k.id),
-      documentsExpire: k.documentsExpire, orderCount: totals.orderCount, salesPence: totals.salesPence,
+      documentsExpire: k.documentsExpire, registeredName: k.registeredName, waitingFor: k.status === 'pending' ? JSON.parse(k.checkNotes) as string[] : [], documents: (await c.db.all('SELECT kind FROM documents WHERE kitchenId = ? ORDER BY kind', k.id)).map(d => d.kind as string), orderCount: totals.orderCount, salesPence: totals.salesPence,
       followerCount: (await c.db.get('SELECT COUNT(*) count FROM follows WHERE kitchenId = ?', k.id))!.count,
       dishes: (await c.db.all(`SELECT d.*, ${bagSql(c).sold} sold FROM dishes d WHERE d.kitchenId = ? AND ${bagSql(c).open} ORDER BY d.bagUntil IS NULL, d.seq`, k.id)).map(dishView(c)),
     }
@@ -578,8 +603,10 @@ action('save_kitchen', 'kitchen', false,
       const all = { ...row, ...(photoId && { photoId }) }
       const moved = existing && (existing.address !== row.address || existing.postcode !== row.postcode)
       if (!existing) await insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all })
-      else await update(c.db, 'kitchens', existing.id, moved && existing.status !== 'suspended'
-        ? { ...all, status: 'draft', registrationRef: null } : all)
+      else await update(c.db, 'kitchens', existing.id, moved
+        ? { ...all, foodId: null, foodRating: null, ...(existing.status !== 'suspended' && { status: 'draft', registrationRef: null, checkNotes: '[]' }) }
+        // The rating belongs to the listed name, so it is hidden until the new name is checked.
+        : existing.name !== row.name && !existing.registeredName ? { ...all, foodRating: null, checkAt: c.now().getTime() } : all)
       const saved = await myKitchen(c)
       return { result: { id: saved.id as string, status: saved.status as string }, replaced: existing?.photoId }
     }))
@@ -590,19 +617,6 @@ action('pause_orders', 'kitchen', false, 'Stop new orders until midnight when th
   await update(c.db, 'kitchens', (await myKitchen(c)).id, { pausedUntil: input.paused ? c.now().getTime() + (24 - h) * hour - m * 60_000 : 0 })
   return { paused: input.paused }
 })
-
-action('submit_kitchen_documents', 'kitchen', false,
-  'Send council registration, food hygiene certificate and insurance references for checking. The kitchen goes live after staff approve them.',
-  { registrationRef: text(100), hygieneCertificateRef: text(100), insuranceRef: text(100), documentsExpire: z.iso.date().describe('Earliest expiry date'),
-    sellerIsResponsible: z.literal(true).describe('The seller confirms they are the food business and are responsible for food safety and allergen accuracy') },
-  ({ sellerIsResponsible: _, ...documents }, c) => atomically(c, async c => {
-    const k = await myKitchen(c, hold)
-    if (k.status === 'suspended') throw new ActionError('This kitchen is suspended. Contact support.', 403)
-    if (documents.documentsExpire <= londonTime(c.now()).day) throw new ActionError('These documents have expired.')
-    if (!accepted(c, k).length) throw new ActionError('Set up online payments, or save a card and accept cash, before going live.')
-    await update(c.db, 'kitchens', k.id, { ...documents, status: 'pending' })
-    return { status: 'pending' }
-  }))
 
 /** Each use of AI help costs money, so one account cannot run up the bill. */
 export const countHelp = (c: Signed) => atomically(c, async c => {
@@ -826,8 +840,10 @@ action('send_last_call', 'kitchen', false, 'Alert followers that ordering closes
     return { sentTo }
   }))
 
-action('list_kitchens_for_review', 'admin', true, 'Staff: list kitchens waiting for a document check, buyer reports, and kitchens where many recent orders were never completed, which can mean sales are being hidden.', {}, async (_, c) => ({
-  kitchens: await c.db.all("SELECT id, name, address, postcode, registrationRef, hygieneCertificateRef, insuranceRef, documentsExpire FROM kitchens WHERE status = 'pending' ORDER BY name"),
+action('list_kitchens_for_review', 'admin', true, 'Staff: list kitchens the automatic checks could not clear and why, live kitchens whose public listing changed, buyer reports, and kitchens where many recent orders were never completed, which can mean sales are being hidden.', {}, async (_, c) => ({
+  kitchens: await c.db.all("SELECT id, name, address, postcode, registeredName, registrationRef, hygieneCertificateRef, insuranceRef, documentsExpire, foodId, foodRating, checkNotes FROM kitchens WHERE status = 'pending' ORDER BY name"),
+  // Still open, but the public list no longer matches.
+  changed: await c.db.all("SELECT id, name, postcode, registeredName, checkNotes FROM kitchens WHERE status = 'live' AND checkNotes != '[]' ORDER BY name"),
   reports: await c.db.all('SELECT * FROM reports ORDER BY createdAt DESC LIMIT 200'),
   // Orders that reached the kitchen in the last 30 days and were declined, cancelled, or left open a day after they were due.
   unfinished: await c.db.all(`SELECT k.id, k.name, o.unfinished, o.total FROM kitchens k JOIN (
@@ -853,11 +869,11 @@ action('review_kitchen', 'admin', false, 'Staff: approve a pending kitchen, send
   { kitchenId: id, decision: z.enum(['approve', 'return', 'suspend']), message: text(500) }, (input, c) => atomically(c, async c => {
     const k = await c.db.get(`SELECT * FROM kitchens WHERE id = ? ${hold}`, input.kitchenId)
     if (!k) throw new ActionError('Kitchen not found.', 404)
-    if (input.decision === 'approve' && (k.status === 'draft' || k.status === 'live' || !k.registrationRef)) {
+    if (input.decision === 'approve' && (k.status === 'draft' || (k.status === 'live' && k.checkNotes === '[]') || !k.registrationRef)) {
       throw new ActionError('Only a kitchen with submitted documents can be approved.')
     }
     const status = { approve: 'live', return: 'draft', suspend: 'suspended' }[input.decision]
-    await update(c.db, 'kitchens', k.id, { status })
+    await update(c.db, 'kitchens', k.id, { status, checkNotes: '[]', ...(status === 'live' && { reportHold: 0, acceptedRating: k.foodRating, foodId: k.foodRating && k.foodId, checkAt: c.now().getTime() + 7 * day }) })
     await notify(c, k.ownerId, { live: 'Your kitchen is live', draft: 'Documents need changes', suspended: 'Kitchen suspended' }[status]!, input.message, { kitchenId: k.id })
     return { status }
   }))

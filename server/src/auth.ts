@@ -89,7 +89,8 @@ export async function deleteAccount(db: Db, input: Record<string, unknown>) {
     await db.run('UPDATE dishes SET photoId = NULL WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id)
     await db.run('UPDATE orders SET deliveryAddress = NULL, note = NULL, allergyNote = NULL WHERE buyerId = ?', id)
     await db.run(`UPDATE kitchens SET status = 'suspended', photoId = NULL, name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,
-      registrationRef = NULL, hygieneCertificateRef = NULL, insuranceRef = NULL WHERE ownerId = ?`, id)
+      registrationRef = NULL, hygieneCertificateRef = NULL, insuranceRef = NULL, registeredName = '', foodId = NULL, foodRating = NULL WHERE ownerId = ?`, id)
+    await db.run('DELETE FROM documents WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id)
     await db.run("UPDATE users SET email = ?, name = 'Deleted user', password = ? WHERE id = ?", `deleted-${id}`, `none:${'0'.repeat(128)}`, id)
   })
   return { deleted: true }

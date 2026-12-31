@@ -20,10 +20,11 @@ struct SellerView: View {
         NavigationStack {
             List {
                 if let kitchen {
-                    if kitchen.status != "live" { Section { StatusNote(status: kitchen.status ?? "") { sheet = .documents } } }
+                    if kitchen.status != "live" { Section { StatusNote(kitchen: kitchen) { sheet = .documents } } }
                     if kitchen.status == "live" {
                         let paused = kitchen.paused == true
                         Section {
+                            if kitchen.renewDocuments { Button("Renew your documents", systemImage: "doc.badge.clock") { sheet = .documents } }
                             if paused { Label("Busy: no new orders until midnight.", systemImage: "hourglass").bold() }
                             ActionButton(title: paused ? "Take orders again" : "Busy? Stop new orders today", problem: $problem) { try await session.run("pause_orders", ["paused": !paused]); await load() }
                         }
@@ -69,7 +70,7 @@ struct SellerView: View {
                 } else if loaded {
                     Section {
                         Text("Cook at home? Sell to people nearby.").font(.title2.bold())
-                        Text("You need council food registration (free), a hygiene certificate and insurance. We check the references before you go live.")
+                        Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.")
                         Button("Set up my kitchen") { sheet = .settings }.buttonStyle(.borderedProminent)
                     }
                 }
@@ -80,7 +81,7 @@ struct SellerView: View {
             .sheet(item: $sheet, onDismiss: { Task { await load() } }) {
                 switch $0 {
                 case .settings: KitchenForm(kitchen: kitchen)
-                case .documents: DocumentsForm()
+                case .documents: DocumentsForm(kitchen: kitchen)
                 case .bag: BagForm(dishes: kitchen?.dishes.filter { $0.bag == nil } ?? [])
                 case .dish(let dish): DishForm(dish: dish)
                 }
@@ -139,11 +140,14 @@ private struct GettingPaid: View {
 }
 
 private struct StatusNote: View {
-    let status: String
+    let kitchen: Kitchen
     let open: () -> Void
     var body: some View {
-        switch status {
-        case "pending": Text("We're checking your documents. You can add dishes while you wait.")
+        switch kitchen.status {
+        case "pending":
+            Text("Your kitchen isn't open to buyers yet. You can add dishes while you wait.")
+            ForEach(kitchen.waitingFor ?? [], id: \.self) { Text($0).fontWeight(.medium) }
+            Button("Change my documents", action: open)
         case "suspended": Text("Your kitchen is suspended. Check your notifications.")
         default:
             Text("Your kitchen isn't live yet. Send your documents to start selling.")
@@ -310,22 +314,35 @@ struct KitchenForm: View {
 
 struct DocumentsForm: View {
     @Environment(Session.self) private var session
+    let kitchen: Kitchen?
+    @State private var registeredName = ""
+    @State private var hygienePhoto: Data?
+    @State private var insurancePhoto: Data?
     @State private var registration = ""
     @State private var hygiene = ""
     @State private var insurance = ""
     @State private var expires = Date.now.addingTimeInterval(180 * 86400)
     @State private var agreed = false
     var body: some View {
-        FormSheet(title: "Your documents", save: "Send for checking", ready: agreed && !registration.isEmpty && !hygiene.isEmpty && !insurance.isEmpty, work: {
+        FormSheet(title: "Your documents", save: "Send for checking", ready: agreed && has("hygiene", hygienePhoto) && has("insurance", insurancePhoto) && !registration.isEmpty && !hygiene.isEmpty && !insurance.isEmpty, work: {
             let day = expires.formatted(.iso8601.year().month().day())
-            try await session.run("submit_kitchen_documents", ["registrationRef": registration, "hygieneCertificateRef": hygiene, "insuranceRef": insurance, "documentsExpire": day, "sellerIsResponsible": true])
+            for (kind, photo) in [("hygiene", hygienePhoto), ("insurance", insurancePhoto)] {
+                if let photo { try await session.run("save_kitchen_document", ["kind": kind, "photo": photo.base64EncodedString()]) }
+            }
+            try await session.run("submit_kitchen_documents", ["registeredName": registeredName, "registrationRef": registration, "hygieneCertificateRef": hygiene, "insuranceRef": insurance, "documentsExpire": day, "sellerIsResponsible": true])
         }) {
             Section { TextField("Council registration reference", text: $registration); TextField("Hygiene certificate number", text: $hygiene); TextField("Insurance policy number", text: $insurance)
                 DatePicker("First one expires", selection: $expires, in: Date.now..., displayedComponents: .date)
             } footer: { Text("Register with your council at least 28 days before you start trading. It's free.") }
-            Toggle("I run this food business. I'm responsible for food safety and for my allergen answers.", isOn: $agreed)
-        }
+            Section { TextField("Name on that registration, if different", text: $registeredName) } footer: { Text("We look for this name on the Food Standards Agency's public list and show buyers the rating.") }
+            PhotoField(title: sent("hygiene") ? "Hygiene certificate (already sent)" : "Hygiene certificate", current: nil, jpeg: $hygienePhoto, polish: false)
+            PhotoField(title: sent("insurance") ? "Insurance (already sent)" : "Insurance", current: nil, jpeg: $insurancePhoto, polish: false)
+            Text("Only you and our staff can use these photos.").font(.footnote).foregroundStyle(.secondary)
+            Toggle("I run this food business. I'm registered with my council and insured. I'm responsible for food safety and for my allergen answers.", isOn: $agreed)
+        }.onAppear { if registeredName.isEmpty { registeredName = kitchen?.registeredName ?? "" } }
     }
+    private func sent(_ kind: String) -> Bool { kitchen?.documents?.contains(kind) == true }
+    private func has(_ kind: String, _ photo: Data?) -> Bool { photo != nil || sent(kind) }
 }
 
 struct DishForm: View {

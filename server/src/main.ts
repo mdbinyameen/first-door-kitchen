@@ -1,6 +1,7 @@
 import { cancelUnanswered } from './actions.ts'
 import { createApp } from './app.ts'
 import { runBilling } from './billing.ts'
+import { runChecks } from './checks.ts'
 import { openDb } from './db.ts'
 import { seedDemo } from './demo.ts'
 import { stripePayments } from './stripe.ts'
@@ -18,6 +19,7 @@ if (process.env.FDK_DEMO) await seedDemo(db, baseUrl)
 const server = createApp({ db, baseUrl, payments })
 const everyMinute = async () => {
   await cancelUnanswered(server.context()).catch(error => console.error('Unanswered orders were not checked:', error))
+  await runChecks(server.context()).catch(error => console.error('Kitchens were not checked:', error))
   if (payments) await runBilling(server.context())
   setTimeout(everyMinute, 60_000)
 }

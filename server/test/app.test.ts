@@ -62,7 +62,7 @@ before(async () => {
   const { port } = probe.address() as AddressInfo
   probe.close(); await once(probe, 'close')
   base = `http://127.0.0.1:${port}`
-  const app = (db: typeof secondDb) => createApp({ db, baseUrl: base, now: () => clock, findPostcode: async p => places[p], writeDraft: async from => { asked.push(from); return { ...draft, isFood: from.notes !== 'my cat' } } })
+  const app = (db: typeof secondDb) => createApp({ db, baseUrl: base, now: () => clock, findPostcode: async p => places[p], findFoodBusinesses: async () => [], writeDraft: async from => { asked.push(from); return { ...draft, isFood: from.notes !== 'my cat' } } })
   server = app(db); second = app(secondDb)
   server.listen(port, '127.0.0.1'); second.listen(0, '127.0.0.1'); await Promise.all([once(server, 'listening'), once(second, 'listening')])
 
@@ -85,6 +85,7 @@ test('a kitchen is hidden until staff approve its documents', async () => {
   const documents = { registrationRef: 'R1', hygieneCertificateRef: 'H1', insuranceRef: 'I1', documentsExpire: '2027-12-01', sellerIsResponsible: true }
   assert.equal((await ok('search_kitchens', { postcode: 'E17 9QT' })).kitchens.length, 0)
   await fails('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, staff, /submitted documents/)
+  for (const kind of ['hygiene', 'insurance']) await ok('save_kitchen_document', { kind, photo }, seller)
   await ok('submit_kitchen_documents', documents, seller)
   await fails('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, seller, /does not allow/)
   await ok('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, staff)
@@ -439,6 +440,7 @@ test('requests on two servers at once cannot oversell, double-answer or skip lim
 
   const other = await account('lastcaller')
   const theirs = await ok('save_kitchen', kitchen, other)
+  for (const kind of ['hygiene', 'insurance']) await ok('save_kitchen_document', { kind, photo }, other)
   await ok('submit_kitchen_documents', { registrationRef: 'R', hygieneCertificateRef: 'H', insuranceRef: 'I', documentsExpire: '2027-12-01', sellerIsResponsible: true }, other)
   await ok('review_kitchen', { kitchenId: theirs.id, decision: 'approve', message: 'ok' }, staff)
   assert.equal(won(await together(10, '/api/send_last_call', { message: 'Hurry' }, other)), 1)

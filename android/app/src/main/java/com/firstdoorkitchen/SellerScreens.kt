@@ -66,7 +66,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     BackHandler(form.isNotEmpty(), done)
     when {
         form == "settings" -> return KitchenForm(kitchen, done)
-        form == "documents" -> return DocumentsForm(done)
+        form == "documents" -> return DocumentsForm(kitchen, done)
         form == "pantry" -> return PantryScreen(done)
         form == "money" -> return MoneyScreen(done)
         form == "bag" -> return BagForm(kitchen?.dishes.orEmpty().filter { it.bag == null }, done)
@@ -75,7 +75,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     val k = kitchen ?: return Page {
         item {
             Title("Cook at home? Sell to people nearby.")
-            Text("You need council food registration (free), a hygiene certificate and insurance. We check the references before you go live.", Modifier.padding(vertical = 12.dp))
+            Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.", Modifier.padding(vertical = 12.dp))
             Button({ form = "settings" }) { Text("Set up my kitchen") }
         }
     }
@@ -83,11 +83,16 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         item {
             Title(k.name)
             when (k.status) {
-                "pending" -> Text("We're checking your documents. You can add dishes while you wait.")
+                "pending" -> {
+                    Text("Your kitchen isn't open to buyers yet. You can add dishes while you wait.")
+                    k.waitingFor.forEach { Text(it, Modifier.padding(top = 8.dp), fontWeight = FontWeight.Medium) }
+                    OutlinedButton({ form = "documents" }) { Text("Change my documents") }
+                }
                 "suspended" -> Text("Your kitchen is suspended. Check your notifications.")
                 "draft" -> { Text("Your kitchen isn't live yet. Send your documents to start selling."); Button({ form = "documents" }) { Text("Send documents") } }
             }
             if (k.status == "live") {
+                if (k.renewDocuments) Button({ form = "documents" }) { Text("Renew your documents") }
                 if (k.paused) Text("Busy: no new orders until midnight.", fontWeight = FontWeight.Bold)
                 Act(if (k.paused) "Take orders again" else "Busy? Stop new orders today", quiet = !k.paused) { Session.run("pause_orders", "paused" to !k.paused); load() }
             }
@@ -267,7 +272,11 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     }
 }
 
-@Composable private fun DocumentsForm(done: () -> Unit) {
+@Composable private fun DocumentsForm(k: Kitchen?, done: () -> Unit) {
+    var registeredName by rememberSaveable { mutableStateOf(k?.registeredName.orEmpty()) }
+    var hygienePhoto by remember { mutableStateOf<ByteArray?>(null) }
+    var insurancePhoto by remember { mutableStateOf<ByteArray?>(null) }
+    val sent = k?.documents.orEmpty()
     var registration by rememberSaveable { mutableStateOf("") }
     var hygiene by rememberSaveable { mutableStateOf("") }
     var insurance by rememberSaveable { mutableStateOf("") }
@@ -279,11 +288,20 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Title("Your documents")
             Field("Council registration reference", registration) { registration = it }
             Quiet("Register with your council at least 28 days before you start trading. It's free.")
-            Field("Hygiene certificate number", hygiene) { hygiene = it }; Field("Insurance policy number", insurance) { insurance = it }
+            Field("Name on that registration, if different", registeredName) { registeredName = it }
+            Quiet("We look for this name on the Food Standards Agency's public list and show buyers the rating.")
+            Field("Hygiene certificate number", hygiene) { hygiene = it }
+            PhotoField("Hygiene certificate", null, hygienePhoto, polish = false) { hygienePhoto = it }
+            if (hygienePhoto == null && "hygiene" in sent) Quiet("Already sent. Add a photo only if it changed.")
+            Field("Insurance policy number", insurance) { insurance = it }
+            PhotoField("Insurance", null, insurancePhoto, polish = false) { insurancePhoto = it }
+            if (insurancePhoto == null && "insurance" in sent) Quiet("Already sent. Add a photo only if it changed.")
+            Quiet("Only you and our staff can use these photos.")
             Field("First one expires, such as 2027-06-30", expires) { expires = it }
-            Toggle("I run this food business. I'm responsible for food safety and for my allergen answers.", agreed) { agreed = it }
-            Act("Send for checking", enabled = agreed && listOf(registration, hygiene, insurance, expires).all { it.isNotBlank() }) {
-                Session.run("submit_kitchen_documents", "registrationRef" to registration, "hygieneCertificateRef" to hygiene, "insuranceRef" to insurance, "documentsExpire" to expires.trim(), "sellerIsResponsible" to true)
+            Toggle("I run this food business. I'm registered with my council and insured. I'm responsible for food safety and for my allergen answers.", agreed) { agreed = it }
+            Act("Send for checking", enabled = agreed && (hygienePhoto != null || "hygiene" in sent) && (insurancePhoto != null || "insurance" in sent) && listOf(registration, hygiene, insurance, expires).all { it.isNotBlank() }) {
+                listOf("hygiene" to hygienePhoto, "insurance" to insurancePhoto).forEach { (kind, photo) -> if (photo != null) Session.run("save_kitchen_document", "kind" to kind, "photo" to photo.base64()) }
+                Session.run("submit_kitchen_documents", "registeredName" to registeredName, "registrationRef" to registration, "hygieneCertificateRef" to hygiene, "insuranceRef" to insurance, "documentsExpire" to expires.trim(), "sellerIsResponsible" to true)
                 done()
             }
         }

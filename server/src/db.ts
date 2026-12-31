@@ -131,6 +131,16 @@ const schema = `
     note TEXT NOT NULL, pence INTEGER NOT NULL, createdAt BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS costsByDay ON costs(kitchenId, day);
+  ALTER TABLE kitchens ADD COLUMN IF NOT EXISTS registeredName TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS agreedAt BIGINT,
+    ADD COLUMN IF NOT EXISTS foodId TEXT, ADD COLUMN IF NOT EXISTS foodRating TEXT, ADD COLUMN IF NOT EXISTS acceptedRating TEXT,
+    ADD COLUMN IF NOT EXISTS checkAt BIGINT, ADD COLUMN IF NOT EXISTS checkNotes TEXT NOT NULL DEFAULT '[]',
+    ADD COLUMN IF NOT EXISTS reportHold INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS reminded TEXT;
+  CREATE INDEX IF NOT EXISTS kitchensToCheck ON kitchens(checkAt) WHERE checkAt IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS kitchensByFoodId ON kitchens(foodId);
+  ALTER TABLE reports ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'other';
+  CREATE TABLE IF NOT EXISTS documents (
+    kitchenId TEXT NOT NULL REFERENCES kitchens(id), kind TEXT NOT NULL, photo BYTEA NOT NULL, addedAt BIGINT NOT NULL, PRIMARY KEY (kitchenId, kind)
+  );
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {

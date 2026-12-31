@@ -60,11 +60,13 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
     var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
     var accepts: [String], payInPersonUpToPence: Int
-    var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool, paused: Bool? = nil
+    var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool, paused: Bool? = nil, hygieneRating: String? = nil
     var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
     // Only sent to the kitchen's owner.
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?, freeOrdersLeft: Int?, owedPence: Int?, owedLimitPence: Int?
+    var documentsExpire: String? = nil, registeredName: String? = nil, waitingFor: [String]? = nil, documents: [String]? = nil
     var testMode: Bool?, onlinePaymentsReady: Bool?, commissionCardSaved: Bool?, commissionOverdue: Bool?, invoices: [Invoice]?
+    var renewDocuments: Bool { documentsExpire.map { $0 <= Date.now.addingTimeInterval(30 * 86400).formatted(.iso8601.year().month().day()) } ?? false }
 }
 
 nonisolated struct Invoice: Codable, Hashable, Sendable {
