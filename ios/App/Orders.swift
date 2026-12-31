@@ -19,7 +19,7 @@ struct OrdersView: View {
                         }
                     }
                 }
-            }
+            }.onPeach()
             .listStyle(.plain)
             .overlay {
                 if orders == nil { ProgressView() }
@@ -94,7 +94,7 @@ struct OrderView: View {
                     }
                 }
             }
-        }
+        }.onPeach()
         .overlay { if order == nil { ProgressView() } }
         .navigationBarTitleDisplayMode(.inline)
         .task {

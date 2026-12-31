@@ -64,7 +64,7 @@ struct MoneyView: View {
                     }
                 }
             }
-        }
+        }.onPeach()
         .overlay { if money == nil { ProgressView() } }
         .navigationTitle("Money")
         .toolbar {

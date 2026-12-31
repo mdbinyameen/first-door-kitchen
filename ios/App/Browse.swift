@@ -28,8 +28,9 @@ struct BrowseView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if !placed { welcome } else { VStack(spacing: 0) { choices; if onMap { map } else { list } } }
+                if !placed { welcome } else { VStack(spacing: 0) { choices; if onMap { map } else { list } }.background(Color.peach) }
             }
+            .toolbarBackground(placed ? Color.turmeric : .clear, for: .navigationBar).toolbarBackground(placed ? .visible : .hidden, for: .navigationBar)
             .basketBar()
             .navigationTitle(nearMe ? "Near you" : placed ? "Near \(postcode)" : "")
             .navigationDestination(for: String.self) { KitchenView(kitchenId: $0) }
@@ -59,24 +60,44 @@ struct BrowseView: View {
     private var placed: Bool { nearMe || !postcode.isEmpty }
 
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 8) { ForEach(FoodType.allCases) { FoodPicture(url: nil, type: $0.rawValue).aspectRatio(1, contentMode: .fit) } }
-            Text("Home-cooked food from around the corner").font(.title.bold())
+        ScrollView { VStack(alignment: .leading, spacing: 0) {
+            table
+            VStack(alignment: .leading, spacing: 16) {
+            Text("Home-cooked food from around the corner").font(.largeTitle.weight(.heavy)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.")
-            ActionButton(title: "Use my location", problem: $problem) { here = try await Here.find(); nearMe = true }.buttonStyle(.borderedProminent).controlSize(.large)
+            ActionButton(title: "Use my location", problem: $problem) { here = try await Here.find(); nearMe = true }.mainButton()
             Text("Or enter a postcode").foregroundStyle(.secondary)
             TextField("Your postcode", text: $typed).textFieldStyle(.roundedBorder).textContentType(.postalCode)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.search).onSubmit(start)
             Button(action: start) { Text("Find kitchens").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
                 .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
-        }.padding(24)
+            }.padding(24)
+        } }.ignoresSafeArea(edges: .top).background(Color.peach)
     }
+    /// The first thing a new buyer sees: a table of food, drawn, because no seller's photo belongs here.
+    private var table: some View {
+        Color.turmeric.frame(height: 380)
+            .overlay(alignment: .topTrailing) { dish(.meals, 300).offset(x: 70, y: 0) }
+            .overlay(alignment: .topLeading) { dish(.chaat, 190).offset(x: -50, y: 70) }
+            .overlay(alignment: .bottomLeading) { dish(.cakes, 140).offset(x: 28, y: 6) }
+            .overlay(alignment: .bottomTrailing) { dish(.bakery, 150).offset(x: -24, y: 20) }
+            .clipped().accessibilityHidden(true)
+    }
+    private func dish(_ type: FoodType, _ size: CGFloat) -> some View { Image(type.picture).resizable().scaledToFit().frame(width: size, height: size) }
     private func start() { postcode = typed.trimmingCharacters(in: .whitespaces).uppercased() }
 
     private var choices: some View {
         VStack(spacing: 8) {
-            row { chip("🛍️ Ready now", readyNow) { readyNow.toggle() }; if session.signedIn { chip("❤️ Favourites", favourites) { favourites.toggle() } }; ForEach(FoodType.allCases) { option in chip("\(option.emoji) \(option.label)", type == option) { type = type == option ? nil : option } } }
-            row { ForEach(Diet.names, id: \.self) { name in chip(name.capitalized, diets.contains(name)) { diets.formSymmetricDifference([name]) } } }
+            HStack(spacing: 0) { ForEach(FoodType.allCases) { option in
+                let on = type == option
+                Button { type = on ? nil : option } label: {
+                    VStack(spacing: 4) {
+                        dish(option, 56).padding(4).background(on ? Color.beetroot : .clear, in: .circle)
+                        Text(option.short).font(.footnote.weight(on ? .bold : .medium)).foregroundStyle(on ? Color.beetroot : .primary)
+                    }.frame(maxWidth: .infinity).contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityLabel(option.label).accessibilityAddTraits(on ? .isSelected : [])
+            } }.padding(.horizontal, 12)
+            row { chip("Ready now", readyNow) { readyNow.toggle() }; if session.signedIn { chip("Favourites", favourites) { favourites.toggle() } }; ForEach(Diet.names, id: \.self) { name in chip(name.capitalized, diets.contains(name)) { diets.formSymmetricDifference([name]) } } }
         }.padding(.vertical, 8)
     }
     private func row(@ViewBuilder _ chips: () -> some View) -> some View {
@@ -91,17 +112,17 @@ struct BrowseView: View {
             ForEach(kitchens ?? []) { kitchen in
                 NavigationLink(value: kitchen.id) {
                     VStack(alignment: .leading, spacing: 10) {
-                        FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category).frame(height: 180)
-                        Text(kitchen.name).font(.title3.weight(.semibold))
+                        FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category, corner: 24).frame(height: 170)
+                        Text(kitchen.name).font(.title3.bold())
                         Text(kitchen.dishes.prefix(3).map(\.name).joined(separator: ", ")).lineLimit(1).foregroundStyle(.secondary)
-                        if let dish = kitchen.dishes.first(where: { $0.bag != nil }), let bag = dish.bag { Text("🛍️ \(dish.name), \(pounds(dish.pricePence)). Collect \(bag.times)").font(.subheadline.weight(.medium)).foregroundStyle(Color.doorBlue) }
+                        if let dish = kitchen.dishes.first(where: { $0.bag != nil }), let bag = dish.bag { Text("Ready now: \(dish.name), \(pounds(dish.pricePence)). Collect \(bag.times)").font(.subheadline.weight(.medium)).foregroundStyle(Color.beetroot) }
                         KitchenFacts(kitchen: kitchen, all: false)
                     }.padding(.vertical, 6)
-                }
+                }.navigationLinkIndicatorVisibility(.hidden).listRowBackground(Color.peach).listRowSeparator(.hidden)
             }
             if let nextOffset { ActionButton(title: "Show more kitchens", problem: $problem) { await load(from: nextOffset) } }
         }
-        .listStyle(.plain)
+        .listStyle(.plain).onPeach()
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, cuisine or kitchen")
         .refreshable { here = nil; await load() }
         .overlay {
@@ -116,7 +137,7 @@ struct BrowseView: View {
         Map {
             ForEach(kitchens ?? []) { kitchen in
                 let area = CLLocationCoordinate2D(latitude: kitchen.approximateLocation.lat, longitude: kitchen.approximateLocation.lng)
-                MapCircle(center: area, radius: 600).foregroundStyle(Color.doorBlue.opacity(0.15))
+                MapCircle(center: area, radius: 600).foregroundStyle(Color.beetroot.opacity(0.15))
                 Annotation(kitchen.name, coordinate: area) {
                     Button { path.append(kitchen.id) } label: { FoodPicture(url: kitchen.smallPhotoUrl, type: kitchen.dishes.first?.category).frame(width: 44, height: 44).contentShape(.rect) }
                         .accessibilityLabel(kitchen.name)
@@ -149,8 +170,8 @@ extension Kitchen {
     struct MenuSection: Identifiable { let id: String, dishes: [Dish] }
     /// The menu in parts, ready-now food first.
     var sections: [MenuSection] {
-        ([MenuSection(id: "🛍️ Ready now", dishes: dishes.filter { $0.bag != nil })]
-            + FoodType.allCases.map { type in MenuSection(id: "\(type.emoji) \(type.label)", dishes: dishes.filter { $0.bag == nil && $0.category == type.rawValue }) }).filter { !$0.dishes.isEmpty }
+        ([MenuSection(id: "Ready now", dishes: dishes.filter { $0.bag != nil })]
+            + FoodType.allCases.map { type in MenuSection(id: type.label, dishes: dishes.filter { $0.bag == nil && $0.category == type.rawValue }) }).filter { !$0.dishes.isEmpty }
     }
     /// A kitchen without its own picture shows its food instead.
     var bannerUrl: URL? { photoUrl ?? dishes.lazy.compactMap(\.photoUrl).first }
@@ -204,7 +225,7 @@ struct KitchenView: View {
                     ForEach(sections) { section in
                         Button { tapped = section.id; withAnimation { reader.scrollTo(section.dishes[0].id, anchor: UnitPoint(x: 0, y: 0.12)) } } label: {
                             Text(section.id).fontWeight(.medium).padding(.horizontal, 14).frame(minHeight: 44)
-                                .foregroundStyle(section.id == current ? Color(.systemBackground) : .primary).background(section.id == current ? Color.doorBlue : Color.step, in: .capsule)
+                                .foregroundStyle(section.id == current ? Color.onBeetroot : .primary).background(section.id == current ? Color.beetroot : Color.deepPeach, in: .capsule)
                         }.buttonStyle(.plain).accessibilityAddTraits(section.id == current ? .isSelected : []).id(section.id)
                     }
                 }.padding(.horizontal)
@@ -216,9 +237,9 @@ struct KitchenView: View {
         return List {
             if let kitchen {
                 Section {
-                    FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category).frame(height: 220).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                    FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category, corner: 0).frame(height: 240).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                     HStack {
-                        VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.title2.bold()); Text(kitchen.cuisine).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.title.weight(.heavy)); Text(kitchen.cuisine).foregroundStyle(.secondary) }
                         Spacer()
                         if session.signedIn {
                             Button(kitchen.following ? "Remove from favourites" : "Add to favourites and get alerts", systemImage: kitchen.following ? "heart.fill" : "heart") {
@@ -228,6 +249,7 @@ struct KitchenView: View {
                     }
                     Text(kitchen.about)
                     KitchenFacts(kitchen: kitchen, all: true)
+                    if let hygiene = kitchen.hygieneRating { Text("Food hygiene rating: \(hygiene)").fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading).listRowBackground(Color.deepPeach) }
                 }
                 if sections.count > 1 {
                     Section { tabs(sections, reader).onScrollVisibilityChange(threshold: 0.1) { pastTabs = !$0 }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
@@ -249,6 +271,7 @@ struct KitchenView: View {
                 } footer: { Text((kitchen.hygieneRating != nil ? "The local council gives the hygiene rating, and the Food Standards Agency publishes it. " : "") + (kitchen.documentsProvided ? "The seller has provided registration, hygiene and insurance references. " : "") + "Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.") }
             }
         }
+        .onPeach()
         .onScrollPhaseChange { _, phase in if phase == .interacting { tapped = nil } }
         .overlay(alignment: .top) { if pastTabs && sections.count > 1 { tabs(sections, reader).padding(.vertical, 6).background(.bar) } }
         .navigationBarTitleDisplayMode(.inline)
@@ -287,25 +310,25 @@ private struct DishRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(dish.name).font(.headline)
-                    Text(pounds(dish.pricePence)).fontWeight(.medium)
+                    Text(dish.name).font(.title3.bold())
                     if let bag = dish.bag {
                         Text("Usually \(pounds(bag.usualPence))").font(.subheadline).foregroundStyle(.secondary)
-                        Text("🛍️ Collect today, \(bag.times). \(bag.left) left").font(.subheadline.weight(.medium)).foregroundStyle(Color.doorBlue)
+                        Text("Collect today, \(bag.times). \(bag.left) left").font(.subheadline.weight(.medium)).foregroundStyle(Color.beetroot)
                     }
-                    if !dish.diets.isEmpty { Text(dish.dietText).font(.subheadline.weight(.medium)).foregroundStyle(Color.doorBlue) }
+                    if !dish.diets.isEmpty { Text(dish.dietText).font(.subheadline.weight(.medium)).foregroundStyle(Color.beetroot) }
                     Text(dish.description).font(.subheadline).foregroundStyle(.secondary)
                 }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 116, height: 116)
+                FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 112, height: 112)
             }
             AllergenLine(answers: dish.allergens, detail: dish.allergenDetail)
             if details { Text("Ingredients: \(dish.ingredients)").font(.subheadline).foregroundStyle(.secondary) }
             HStack {
+                Text(pounds(dish.pricePence)).font(.title3.bold()).monospacedDigit()
                 Button(details ? "Hide ingredients" : "Show ingredients", systemImage: "info.circle") { details.toggle() }.labelStyle(.iconOnly).buttonStyle(.borderless).font(.title3).frame(minWidth: 44, minHeight: 44, alignment: .leading)
                 Spacer()
                 if count > 0 { Amount(name: dish.name, count: count, most: dish.most, change: change) }
                 else if dish.most == 0 { Text("Sold out").foregroundStyle(.secondary) }
-                else { Button { change(1) } label: { HStack(spacing: 6) { Image(systemName: "basket.fill"); Text("Add to basket") } }.buttonStyle(.borderedProminent) }
+                else { PlusButton(meaning: "Add \(dish.name) to basket") { change(1) } }
             }
         }
         .padding(.vertical, 4)
@@ -327,7 +350,7 @@ struct KitchenFacts: View {
         Flow {
             if k.paused == true { fact("hourglass", "Busy today", "Busy, no new orders today") }
             if let rating = k.rating.map({ $0.formatted(.number.precision(.fractionLength(1))) }) { fact("star.fill", "\(rating) (\(k.reviewCount))", "Rated \(rating) from \(k.reviewCount) reviews") }
-            if let hygiene = k.hygieneRating { fact("fork.knife", "Hygiene: \(hygiene)", "Food hygiene rating: \(hygiene)") }
+            if !all, let hygiene = k.hygieneRating { fact("fork.knife", "Hygiene: \(hygiene)", "Food hygiene rating: \(hygiene)") }
             if let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
             if !k.offersDelivery || all { fact("bag", "Pickup", "Pickup around \(k.area)") }
             if k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free" : pounds(k.deliveryFeePence), "Delivery for \(pounds(k.deliveryFeePence))") }
@@ -341,8 +364,7 @@ struct KitchenFacts: View {
         }
     }
     private func fact(_ symbol: String, _ text: String, _ meaning: String? = nil) -> some View {
-        HStack(spacing: 5) { Image(systemName: symbol); Text(text).lineLimit(1) }.font(.subheadline.weight(.medium))
-            .padding(.horizontal, 10).padding(.vertical, 6).background(Color.step, in: .capsule)
+        HStack(spacing: 5) { Image(systemName: symbol); Text(text).lineLimit(1) }.font(.subheadline.weight(.medium)).padding(.trailing, 6)
             .accessibilityElement(children: .ignore).accessibilityLabel(meaning ?? text)
     }
 }
@@ -424,7 +446,7 @@ struct BasketView: View {
                     Section { Label("Collect today, \(collect.times)", systemImage: "bag").bold() } footer: { Text("This food is already made and can't be changed or cancelled. Check its allergens before you order. Home kitchens carry a cross-contamination risk.") }
                 } else {
                 Section {
-                    if kitchen.offersDelivery { Picker("How", selection: $delivery) { Text("Pickup").tag(false); Text("Delivery").tag(true) }.pickerStyle(.segmented) }
+                    if kitchen.offersDelivery { Picker("How", selection: $delivery) { Text("Collect").tag(false); Text("Deliver, \(pounds(kitchen.deliveryFeePence))").tag(true) }.pickerStyle(.segmented) }
                     DatePicker("When", selection: $due, in: Date.now...)
                     if delivery { TextField("Address", text: $address).textContentType(.streetAddressLine1); TextField("Postcode", text: $postcode).textContentType(.postalCode) }
                 } footer: { Text("\(kitchen.days), \(kitchen.openFrom) to \(kitchen.openTo) UK time, with \(kitchen.noticeHours) hours' notice.") }
@@ -434,14 +456,18 @@ struct BasketView: View {
                 } footer: { Text("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.") }
                 }
                 Section {
-                    LabeledContent("Total", value: pounds(total)).font(.headline)
                     if ways.isEmpty { Text("This kitchen can't take this order right now.") }
                     else {
                         Picker("Pay", selection: $payWith) { ForEach(ways, id: \.self) { Text(["online": "Online now", "cash": "In cash to the seller"][$0] ?? "By card to the seller").tag($0) } }
-                        if session.signedIn { ActionButton(title: payWith == "online" ? "Continue to payment" : "Continue", problem: $problem) { try await place(kitchen) }.disabled(short > 0) }
-                        else { Button("Sign in to order") { signingIn = true }.frame(maxWidth: .infinity).disabled(short > 0) }
                     }
                 }
+            }
+            .onPeach()
+            .safeAreaInset(edge: .bottom) {
+                if !ways.isEmpty { Group {
+                    if session.signedIn { ActionButton(title: (payWith == "online" ? "Continue to payment, " : "Continue, ") + pounds(total), problem: $problem) { try await place(kitchen) } }
+                    else { Button { signingIn = true } label: { Text("Sign in to order, \(pounds(total))").frame(maxWidth: .infinity) } }
+                }.disabled(short > 0).mainButton().padding(.horizontal).padding(.vertical, 8) }
             }
             .environment(\.timeZone, TimeZone(identifier: "Europe/London")!)
             .onAppear { due = kitchen.firstSlot() ?? .now }

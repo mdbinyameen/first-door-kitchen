@@ -76,7 +76,7 @@ struct PantryView: View {
                     Button("Add an ingredient", systemImage: "plus") { sheet = .item(nil) }
                 }
             }
-        }
+        }.onPeach()
         .overlay { if pantry == nil { ProgressView() } }
         .navigationTitle("Stock and recipes")
         .task { await load() }.refreshable { await load() }
@@ -212,7 +212,7 @@ private struct PartyView: View {
                 list("Buy", made.items.filter { $0.buy > 0 })
                 list("Already have enough", made.items.filter { $0.buy <= 0 })
             }
-        }
+        }.onPeach()
         .navigationTitle("Plan a party order").failure($problem)
     }
     @ViewBuilder private func list(_ title: String, _ items: [Estimate.Item]) -> some View {

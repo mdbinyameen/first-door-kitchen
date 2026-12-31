@@ -7,19 +7,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,28 +69,34 @@ import kotlinx.coroutines.launch
 private val smaller = Typography().run {
     fun TextStyle.of(size: Int, line: Int) = copy(fontSize = size.sp, lineHeight = line.sp, letterSpacing = 0.sp)
     copy(
-        displaySmall = displaySmall.of(28, 34), headlineLarge = headlineLarge.of(28, 34), headlineMedium = headlineMedium.of(22, 28),
-        titleLarge = titleLarge.of(18, 24), titleMedium = titleMedium.of(15, 20), bodyLarge = bodyLarge.of(14, 20), bodyMedium = bodyMedium.of(13, 18), labelLarge = labelLarge.of(13, 18),
+        displaySmall = displaySmall.of(34, 37), headlineLarge = headlineLarge.of(30, 34), headlineMedium = headlineMedium.of(26, 30),
+        titleLarge = titleLarge.of(19, 24), titleMedium = titleMedium.of(15, 20), bodyLarge = bodyLarge.of(14, 20), bodyMedium = bodyMedium.of(13, 18), labelLarge = labelLarge.of(13, 18),
     )
 }
 
 @Composable fun NearmadeTheme(content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFF6BB8E0), onPrimary = Color(0xFF00344F), secondaryContainer = Color(0xFF26343F), onSecondaryContainer = Color(0xFFDCE6EC),
-        background = Color(0xFF101A21), surface = Color(0xFF101A21), surfaceContainer = Color(0xFF1A262F),
+        primary = Color(0xFFF5A3C0), onPrimary = Color(0xFF4A0522), primaryContainer = Color(0xFF5A3F00), onPrimaryContainer = Color(0xFFFFE08A),
+        secondaryContainer = Color(0xFF432A35), onSecondaryContainer = Color(0xFFFFE3D3),
+        background = Color(0xFF1E0F16), onBackground = Color(0xFFFBEAE2), surface = Color(0xFF1E0F16), onSurface = Color(0xFFFBEAE2),
+        surfaceVariant = Color(0xFF432A35), onSurfaceVariant = Color(0xFFD9BEC4), outline = Color(0xFFA48791), outlineVariant = Color(0xFF4A2F3A),
+        surfaceContainerLow = Color(0xFF261520), surfaceContainer = Color(0xFF2A1720), surfaceContainerHigh = Color(0xFF35202A), surfaceContainerHighest = Color(0xFF402934),
     ) else lightColorScheme(
-        primary = Color(0xFF0B5D8A), secondaryContainer = Color(0xFFDCE6EC), onSecondaryContainer = Color(0xFF17324D),
-        background = Color.White, surface = Color.White, surfaceContainer = Color(0xFFEEF3F6), onSurface = Color(0xFF17324D), onBackground = Color(0xFF17324D),
+        primary = Color(0xFF8A1446), onPrimary = Color.White, primaryContainer = Color(0xFFFFC42E), onPrimaryContainer = Color(0xFF2B0F1C),
+        secondaryContainer = Color(0xFFFFDFCC), onSecondaryContainer = Color(0xFF2B0F1C),
+        background = Color(0xFFFFF1E9), onBackground = Color(0xFF2B0F1C), surface = Color(0xFFFFF1E9), onSurface = Color(0xFF2B0F1C),
+        surfaceVariant = Color(0xFFFFDFCC), onSurfaceVariant = Color(0xFF6B5360), outline = Color(0xFF8F6E7E), outlineVariant = Color(0xFFDDB39D),
+        surfaceContainerLow = Color(0xFFFFF8F4), surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFFFF8F4), surfaceContainerHighest = Color(0xFFFFE8DB),
     ),
     typography = smaller,
     content = content,
 )
 
 @Composable fun Title(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
 
 @Composable fun Heading(text: String) =
-    Text(text, Modifier.padding(top = 20.dp, bottom = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    Text(text, Modifier.padding(top = 20.dp, bottom = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
 @Composable fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -113,10 +125,14 @@ private val smaller = Typography().run {
 }
 
 /** Minus, how many, plus. */
-@Composable fun Amount(name: String, count: Int, most: Int, onChange: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+@Composable fun Amount(name: String, count: Int, most: Int, onChange: (Int) -> Unit) = Row(Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), verticalAlignment = Alignment.CenterVertically) {
     Sign(if (count == 1) R.drawable.ic_delete else R.drawable.ic_remove, if (count == 1) "Remove $name" else "One less $name", true) { onChange(count - 1) }
-    Text("$count", Modifier.widthIn(min = 44.dp).semantics { contentDescription = "$count in basket"; liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
-    Sign(R.drawable.ic_add, "One more $name", count < most) { onChange(count + 1) }
+    Text("$count", Modifier.widthIn(min = 28.dp).semantics { contentDescription = "$count in basket"; liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
+    Plus("One more $name", count < most) { onChange(count + 1) }
+}
+
+@Composable fun Plus(meaning: String, enabled: Boolean = true, onClick: () -> Unit) = LocalHapticFeedback.current.let { touch ->
+    FilledIconButton({ touch.performHapticFeedback(HapticFeedbackType.SegmentTick); onClick() }, Modifier.size(48.dp), enabled) { Icon(painterResource(R.drawable.ic_add), meaning) }
 }
 
 @Composable private fun Sign(@DrawableRes sign: Int, meaning: String, enabled: Boolean, onClick: () -> Unit) =
@@ -126,14 +142,14 @@ private val smaller = Typography().run {
 
 /** A picture and a few words. Screen readers hear [meaning]. */
 @Composable fun Fact(@DrawableRes icon: Int, text: String, meaning: String = text) = Row(
-    Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 7.dp).clearAndSetSemantics { contentDescription = meaning },
-    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Modifier.clearAndSetSemantics { contentDescription = meaning },
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
 ) { Icon(painterResource(icon), null, Modifier.size(18.dp)); Text(text, style = MaterialTheme.typography.labelLarge) }
 
-@Composable fun KitchenFacts(k: Kitchen, all: Boolean) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@Composable fun KitchenFacts(k: Kitchen, all: Boolean) = FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (k.paused) Fact(R.drawable.ic_timer, "Busy today", "Busy, no new orders today")
     k.rating?.let { Fact(R.drawable.ic_star, "${String.format(Locale.UK, "%.1f", it)} (${k.reviewCount})", "Rated ${String.format(Locale.UK, "%.1f", it)} from ${k.reviewCount} reviews") }
-    k.hygieneRating?.let { Fact(R.drawable.ic_restaurant, "Hygiene: $it", "Food hygiene rating: $it") }
+    if (!all) k.hygieneRating?.let { Fact(R.drawable.ic_restaurant, "Hygiene: $it", "Food hygiene rating: $it") }
     k.distanceKm?.let { Fact(R.drawable.ic_location_on, "$it km", "$it km away") }
     if (!k.offersDelivery || all) Fact(R.drawable.ic_shopping_bag, "Pickup", "Pickup around ${k.area}")
     if (k.offersDelivery) Fact(R.drawable.ic_two_wheeler, if (k.deliveryFeePence == 0) "Free" else pounds(k.deliveryFeePence), "Delivery for ${pounds(k.deliveryFeePence)}")
@@ -155,8 +171,11 @@ private val smaller = Typography().run {
     if (message != null) AlertDialog(onClose, { TextButton(onClose) { Text("OK") } }, title = { Text("That didn't work") }, text = { Text(message) })
 }
 
-/** Runs [work] once per tap, shows progress, and explains a failure. */
-@Composable fun Act(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, quiet: Boolean = false, work: suspend () -> Unit) {
+/** The shape of a button as wide as the screen. */
+val wide = RoundedCornerShape(16.dp)
+
+/** Runs [work] once per tap, shows progress, and explains a failure. [amount] stands at the end of the button. */
+@Composable fun Act(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, quiet: Boolean = false, amount: String? = null, work: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
     val touch = LocalHapticFeedback.current
     var busy by remember { mutableStateOf(false) }
@@ -165,10 +184,21 @@ private val smaller = Typography().run {
         busy = true
         scope.launch { try { work(); touch.performHapticFeedback(HapticFeedbackType.Confirm) } catch (e: ApiException) { touch.performHapticFeedback(HapticFeedbackType.Reject); problem = e.message } finally { busy = false } }
     }
-    val content: @Composable () -> Unit = { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(label) }
+    val content: @Composable RowScope.() -> Unit = { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else { Text(label, if (amount == null) Modifier else Modifier.weight(1f)); amount?.let { Text(it, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } } }
     val sized = modifier.fillMaxWidth().heightIn(min = 48.dp)
-    if (quiet) OutlinedButton(press, sized, enabled && !busy) { content() } else Button(press, sized, enabled && !busy) { content() }
+    if (quiet) OutlinedButton(press, sized, enabled && !busy, wide) { content() } else Button(press, sized, enabled && !busy, wide) { content() }
     Problem(problem) { problem = null }
 }
+
+/** A list item as wide as the screen, past the page's side space. */
+fun Modifier.edgeToEdge() = layout { item, space ->
+    val side = 20.dp.roundToPx()
+    val placed = item.measure(space.copy(minWidth = space.maxWidth + 2 * side, maxWidth = space.maxWidth + 2 * side))
+    layout(space.maxWidth, placed.height) { placed.place(-side, 0) }
+}
+
+/** A round button that stays readable on top of a picture or a panel. */
+@Composable fun RoundButton(@DrawableRes icon: Int, meaning: String, tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) =
+    IconButton(onClick, Modifier.size(48.dp), colors = IconButtonDefaults.iconButtonColors(MaterialTheme.colorScheme.surfaceContainer, tint)) { Icon(painterResource(icon), meaning) }
 
 @Composable fun Waiting() = Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator() }

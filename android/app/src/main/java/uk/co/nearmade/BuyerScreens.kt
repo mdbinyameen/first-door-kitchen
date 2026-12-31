@@ -6,45 +6,59 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -56,6 +70,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -63,9 +80,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,7 +107,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     catch (e: ActivityNotFoundException) { CustomTabsIntent.Builder().build().launchUrl(this, "https://www.google.com/maps/search/?api=1&query=$lat,$lng".toUri()) }
 }
 
-@Composable fun BrowseScreen(onKitchen: (String) -> Unit) {
+@Composable fun BrowseScreen(icons: @Composable () -> Unit, onKitchen: (String) -> Unit) {
     var postcode by rememberSaveable { mutableStateOf(Session.postcode) }
     var typed by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
@@ -100,14 +120,12 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) near(true) else problem = "Location is off for Nearmade. Enter a postcode, or turn location on in Settings."
     }
-    if (!nearMe && postcode.isEmpty()) return Page {
+    if (!nearMe && postcode.isEmpty()) return Page(top = 0.dp) {
         item {
-            Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                foodTypes.forEach { FoodPicture(null, Modifier.weight(1f).aspectRatio(1f), it.first) }
-            }
-            Text("Home-cooked food from around the corner", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Table(icons)
+            Text("Home-cooked food from around the corner", Modifier.padding(top = 24.dp).semantics { heading() }, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.", Modifier.padding(vertical = 12.dp))
-            Button({ ask.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Use my location") }
+            Button({ ask.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = wide) { Icon(painterResource(R.drawable.ic_location_on), null); Text("Use my location", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium) }
             Text("Or enter a postcode", Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Field("Your postcode", typed) { typed = it.uppercase() }
             Act("Find kitchens", enabled = typed.isNotBlank(), quiet = true) {
@@ -141,16 +159,33 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         if (nearMe && here == null) try { here = context.findHere() } catch (e: ApiException) { problem = e.message; near(false); return@Refresh }
         load(0)
     }
-    Page {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) { Title(if (nearMe) "Near you" else "Near $postcode", Modifier.weight(1f)); TextButton({ near(false); Session.postcode = ""; postcode = "" }) { Text("Change") } }
-            Field("Dish, cuisine or kitchen", query) { query = it }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(ready, { ready = !ready }, { Text("🛍️ Ready now") })
-                if (token != null) FilterChip(favourites, { favourites = !favourites }, { Text("❤️ Favourites") })
-                foodTypes.forEach { (key, emoji, label) -> FilterChip(type == key, { type = if (type == key) null else key }, { Text("$emoji $label") }) }
+    Column {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)).statusBarsPadding().padding(20.dp, 8.dp, 20.dp, 16.dp), Arrangement.spacedBy(8.dp)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Change area") { near(false); Session.postcode = ""; postcode = "" }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Title(if (nearMe) "Near you" else "Near $postcode", Modifier.weight(1f, fill = false)); Icon(painterResource(R.drawable.ic_expand_more), null)
+                }
+                icons()
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+        TextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Dish, cuisine or kitchen") }, leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) }, singleLine = true, shape = wide,
+            colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+    }
+    Page(top = 12.dp) {
+        item {
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                foodTypes.forEach { (key, picture, label) ->
+                    val on = type == key
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).selectable(on) { type = if (on) null else key }.semantics(mergeDescendants = true) { contentDescription = label }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(painterResource(picture), null, Modifier.size(64.dp).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape).padding(4.dp))
+                        Text(label.substringBefore(' '), Modifier.clearAndSetSemantics {}, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+            Row(Modifier.edgeToEdge().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(ready, { ready = !ready }, { Text("Ready now") })
+                if (token != null) FilterChip(favourites, { favourites = !favourites }, { Text("Favourites") })
                 dietNames.forEach { name -> FilterChip(name in diets, { diets = if (name in diets) diets - name else diets + name }, { Text(name.capital()) }) }
                 FilterChip(delivers, { delivers = !delivers }, { Text("Delivers to me") })
                 allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
@@ -164,18 +199,29 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         else items(found.size, { found[it].id }) { index ->
             val k = found[index]
             Column(Modifier.fillMaxWidth().clickable { onKitchen(k.id) }.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
-                FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(180.dp), k.dishes.firstOrNull()?.category)
-                Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(k.dishes.take(3).joinToString { it.name }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                k.dishes.firstOrNull { it.bag != null }?.let { Text("🛍️ ${it.name}, ${pounds(it.pricePence)}. Collect ${it.bag!!.times}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
+                FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(170.dp), k.dishes.firstOrNull()?.category, 24.dp)
+                Column { Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(k.dishes.take(3).joinToString { it.name }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                k.dishes.firstOrNull { it.bag != null }?.let { Text("Ready now: ${it.name}, ${pounds(it.pricePence)}. Collect ${it.bag!!.times}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
                 KitchenFacts(k, all = false)
             }
         }
         nextOffset?.let { next -> item { Act("Show more kitchens", Modifier.padding(vertical = 14.dp), quiet = true) { load(next) } } }
     }
+    }
 }
 
-@Composable fun KitchenScreen(id: String) {
+/** The first thing a new buyer sees: a table of food, drawn, because no seller's photo belongs here. */
+@Composable private fun Table(icons: @Composable () -> Unit) = Box(Modifier.edgeToEdge().height(340.dp).clip(RectangleShape).background(MaterialTheme.colorScheme.primaryContainer)) {
+    @Composable fun Dish(@DrawableRes picture: Int, size: Dp, at: Alignment, x: Dp, y: Dp) = Image(painterResource(picture), null, Modifier.align(at).offset(x, y).requiredSize(size))
+    Dish(R.drawable.food_meals, 290.dp, Alignment.TopEnd, 64.dp, (-30).dp)
+    Dish(R.drawable.food_chaat, 190.dp, Alignment.TopStart, (-50).dp, 30.dp)
+    Dish(R.drawable.food_cakes, 140.dp, Alignment.BottomStart, 28.dp, 8.dp)
+    Dish(R.drawable.food_bakery, 150.dp, Alignment.BottomEnd, (-24).dp, 22.dp)
+    Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) { icons() }
+}
+
+@Composable fun KitchenScreen(id: String, onBack: () -> Unit) {
     var kitchen by remember { mutableStateOf<Kitchen?>(null) }
     var reporting by rememberSaveable { mutableStateOf(false) }
     var report by rememberSaveable { mutableStateOf("") }
@@ -210,20 +256,28 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= 2 && it.offset + it.size > tabHeight }?.index ?: 2
         starts.indexOfLast { it <= top }.coerceIn(0, maxOf(0, sections.lastIndex))
     } }
-    Page(list) {
+    val follow: (Boolean) -> Unit = { scope.launch {
+        try {
+            Session.run("follow_kitchen", "kitchenId" to id, "follow" to it); kitchen = k.copy(following = it)
+            touch.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+        } catch (e: ApiException) { problem = e.message }
+    } }
+    Column {
+    Spacer(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).statusBarsPadding())
+    Page(list, top = 0.dp) {
         item {
-            FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(220.dp), k.dishes.firstOrNull()?.category)
-            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Title(k.name); Text(k.cuisine) }
-                if (token != null) FilledTonalIconToggleButton(k.following, { scope.launch {
-                    try {
-                        Session.run("follow_kitchen", "kitchenId" to id, "follow" to it); kitchen = k.copy(following = it)
-                        touch.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
-                    } catch (e: ApiException) { problem = e.message }
-                } }) { Icon(painterResource(if (k.following) R.drawable.ic_favorite else R.drawable.ic_favorite_border), if (k.following) "Remove from favourites" else "Add to favourites and get alerts") }
+            Box(Modifier.edgeToEdge().background(MaterialTheme.colorScheme.primaryContainer)) {
+                FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(250.dp), k.dishes.firstOrNull()?.category, 0.dp)
+                Row(Modifier.fillMaxWidth().padding(20.dp, 12.dp), Arrangement.SpaceBetween) {
+                    RoundButton(R.drawable.ic_arrow_back, "Back", onClick = onBack)
+                    if (token != null) RoundButton(if (k.following) R.drawable.ic_favorite else R.drawable.ic_favorite_border, if (k.following) "Remove from favourites" else "Add to favourites and get alerts", MaterialTheme.colorScheme.primary) { follow(!k.following) }
+                }
+                Spacer(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(28.dp).background(MaterialTheme.colorScheme.background, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)))
             }
+            Title(k.name); Text(k.cuisine, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(k.about, Modifier.padding(vertical = 12.dp))
             KitchenFacts(k, all = true)
+            k.hygieneRating?.let { Text("Food hygiene rating: $it", Modifier.padding(top = 14.dp).fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)).padding(14.dp, 10.dp), fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.height(12.dp))
         }
         stickyHeader {
@@ -238,27 +292,24 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             val dish = dishes[index]
             val count = basket?.counts?.get(dish.id) ?: 0
             var details by rememberSaveable { mutableStateOf(false) }
-            Column(Modifier.padding(vertical = 14.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                        Text(dish.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(pounds(dish.pricePence), fontWeight = FontWeight.Medium)
-                        dish.bag?.let { Quiet("Usually ${pounds(it.usualPence)}"); Text("🛍️ Collect today, ${it.times}. ${it.left} left", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
+            Row(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(14.dp)) {
+                FoodPicture(dish.smallPhotoUrl, Modifier.size(112.dp, 124.dp), dish.category, 22.dp)
+                Column(Modifier.weight(1f)) {
+                        Row {
+                            Text(dish.name, Modifier.weight(1f).padding(top = 4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            IconButton({ details = !details }) { Icon(painterResource(R.drawable.ic_info), if (details) "Hide ingredients of ${dish.name}" else "Show ingredients of ${dish.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        dish.bag?.let { Quiet("Usually ${pounds(it.usualPence)}"); Text("Collect today, ${it.times}. ${it.left} left", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
                         if (dish.diets.isNotEmpty()) Text(dish.dietText, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                         Quiet(dish.description)
-                    }
-                    FoodPicture(dish.smallPhotoUrl, Modifier.size(116.dp), dish.category)
-                }
                 AllergenLine(dish.allergens, dish.allergenDetail)
                 if (details) Quiet("Ingredients: ${dish.ingredients}")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ details = !details }) { Icon(painterResource(R.drawable.ic_info), if (details) "Hide ingredients" else "Show ingredients") }
-                    Spacer(Modifier.weight(1f))
+                FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(pounds(dish.pricePence), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (count > 0) Amount(dish.name, count, dish.most) { put(dish.id, it) }
                     else if (dish.most == 0) Text("Sold out")
-                    else Button({ if (Basket.current?.takes(dish, id) == false) replacing = dish.id else { touch.performHapticFeedback(HapticFeedbackType.Confirm); put(dish.id, 1) } }) {
-                        Icon(painterResource(R.drawable.ic_shopping_basket), null, Modifier.size(20.dp)); Text("Add to basket", Modifier.padding(start = 8.dp))
-                    }
+                    else Plus("Add ${dish.name} to basket") { if (Basket.current?.takes(dish, id) == false) replacing = dish.id else put(dish.id, 1) }
+                }
                 }
             }
             HorizontalDivider()
@@ -277,6 +328,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 Act("Send report", enabled = report.isNotBlank(), quiet = true) { Session.run("report_kitchen", "kitchenId" to id, "kind" to reportKind, "reason" to report); report = ""; reporting = false }
             }
         }
+    }
     }
 }
 
@@ -308,10 +360,27 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val short = if (collect != null) 0 else k.minimumOrderPence - basket.subtotalPence
     val ways = k.accepts.filter { it == "online" || total <= k.payInPersonUpToPence }
     val payWith = if (chosenWay in ways) chosenWay else ways.firstOrNull()
-    Page {
+    Page(footer = {
+        Column(Modifier.padding(20.dp, 8.dp)) {
+            if (payWith == null) Text("This kitchen can't take this order right now.", Modifier.padding(bottom = 8.dp))
+            if (token == null) Button({ signingIn = true }, Modifier.fillMaxWidth().heightIn(min = 56.dp), short <= 0, wide) { Text("Sign in to order", Modifier.weight(1f)); Text(pounds(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            else Act(if (payWith == "online") "Continue to payment" else "Continue", Modifier.heightIn(min = 56.dp), payWith != null && short <= 0, amount = pounds(total)) {
+                val at = collect?.until ?: try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())).atZone(ukTime).toInstant().toString() } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
+                val order = Session.call<Order>(
+                    "place_order", "kitchenId" to k.id, "items" to basket.counts.map { (dishId, count) -> mapOf("dishId" to dishId, "quantity" to count) },
+                    "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at,
+                    "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
+                    "allergyNote" to allergy.ifBlank { null }.takeIf { collect == null }, "note" to note.ifBlank { null },
+                )
+                Basket.current = null; context.pay(order); onOrdered(order.id)
+            }
+        }
+    }) {
         item {
-            TextButton(onBack) { Text("Back") }
-            Title("Your basket"); Text("From ${k.name}")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundButton(R.drawable.ic_arrow_back, "Back", onClick = onBack)
+                Column { Title("Your basket"); Quiet("From ${k.name}") }
+            }
             basket.dishes.forEach { dish ->
                 val count = basket.counts.getValue(dish.id)
                 Column(Modifier.padding(vertical = 10.dp)) {
@@ -327,10 +396,25 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             if (short > 0) Text("The minimum order here is ${pounds(k.minimumOrderPence)}. Add ${pounds(short)} more.", Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.Medium)
             if (collect != null) { Heading("When"); Text("Collect today, ${collect.times}", fontWeight = FontWeight.Bold); Quiet("This food is already made and can't be changed or cancelled. Check its allergens before you order. Home kitchens carry a cross-contamination risk.") }
             else {
-            if (k.offersDelivery) Toggle("Deliver to me for ${pounds(k.deliveryFeePence)}", delivery) { delivery = it }
+            if (k.offersDelivery) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                listOf("Collect", "Deliver, ${pounds(k.deliveryFeePence)}").forEachIndexed { i, label ->
+                    SegmentedButton(delivery == (i == 1), { delivery = i == 1 }, SegmentedButtonDefaults.itemShape(i, 2), Modifier.heightIn(min = 48.dp)) { Text(label) }
+                }
+            }
             if (delivery) { Field("Address", address) { address = it }; Field("Postcode", postcode) { postcode = it.uppercase() } }
             Heading("When")
-            OutlinedButton({ picking = true }, Modifier.fillMaxWidth()) { Text(LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK))) }
+            val chosen = LocalDate.parse(day)
+            Row(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(8.dp)) {
+                (first?.let { k.nextDays(it.toLocalDate(), 4) } ?: emptyList()).forEach { choice ->
+                    val on = choice == chosen
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer).selectable(on, role = Role.RadioButton) { day = choice.toString() }.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val ink = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                        Text(choice.format(DateTimeFormatter.ofPattern("EEE", Locale.UK)), color = ink, fontWeight = FontWeight.Medium)
+                        Text(choice.format(DateTimeFormatter.ofPattern("d MMM", Locale.UK)), color = ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            TextButton({ picking = true }) { Text("${chosen.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK))}. Choose another day") }
             Field("Time, such as 18:30", time) { time = it }
             Quiet("${k.days}, ${k.openFrom} to ${k.openTo} UK time, with ${k.noticeHours} hours' notice.")
             Heading("For the cook")
@@ -345,19 +429,6 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                         RadioButton(way == payWith, null); Text(when (way) { "online" -> "Online now"; "cash" -> "In cash to the seller"; else -> "By card to the seller" }, Modifier.padding(start = 12.dp))
                     }
                 }
-            }
-            Line("Total", pounds(total))
-            if (payWith == null) Text("This kitchen can't take this order right now.")
-            if (token == null) Button({ signingIn = true }, Modifier.fillMaxWidth(), enabled = short <= 0) { Text("Sign in to order") }
-            else Act(if (payWith == "online") "Continue to payment" else "Continue", enabled = payWith != null && short <= 0) {
-                val at = collect?.until ?: try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())).atZone(ukTime).toInstant().toString() } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
-                val order = Session.call<Order>(
-                    "place_order", "kitchenId" to k.id, "items" to basket.counts.map { (dishId, count) -> mapOf("dishId" to dishId, "quantity" to count) },
-                    "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at,
-                    "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
-                    "allergyNote" to allergy.ifBlank { null }.takeIf { collect == null }, "note" to note.ifBlank { null },
-                )
-                Basket.current = null; context.pay(order); onOrdered(order.id)
             }
         }
     }
