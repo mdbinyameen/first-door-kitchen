@@ -14,9 +14,13 @@ if (STRIPE_SECRET_KEY && !(STRIPE_WEBHOOK_SECRET && STRIPE_CONNECT_WEBHOOK_SECRE
 if (process.env.NODE_ENV === 'production' && !STRIPE_SECRET_KEY) throw new Error('Set STRIPE_SECRET_KEY. Do not run test payments in production.')
 const payments = STRIPE_SECRET_KEY ? stripePayments(STRIPE_SECRET_KEY, [STRIPE_WEBHOOK_SECRET!, STRIPE_CONNECT_WEBHOOK_SECRET!]) : undefined
 
+// Set even if empty, so a mistake lets nobody in instead of everybody.
+const trial = process.env.FDK_TRIAL?.split(',').map(email => email.trim().toLowerCase()).filter(Boolean)
+if (trial && (STRIPE_SECRET_KEY || process.env.FDK_DEMO)) throw new Error('FDK_TRIAL cannot run with Stripe or demo data. A trial takes no money, and demo passwords are public.')
+
 const db = await openDb()
 if (process.env.FDK_DEMO) await seedDemo(db, baseUrl)
-const server = createApp({ db, baseUrl, payments })
+const server = createApp({ db, baseUrl, payments, trial })
 const everyMinute = async () => {
   await cancelUnanswered(server.context()).catch(error => console.error('Unanswered orders were not checked:', error))
   await runChecks(server.context()).catch(error => console.error('Kitchens were not checked:', error))

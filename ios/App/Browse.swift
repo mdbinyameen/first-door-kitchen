@@ -246,7 +246,7 @@ struct KitchenView: View {
                 }
                 Section {
                     if session.signedIn { Button("Report a problem", role: .destructive) { reporting = true } }
-                } footer: { Text((kitchen.hygieneRating != nil ? "The local council gives the hygiene rating, and the Food Standards Agency publishes it. " : "") + "The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.") }
+                } footer: { Text((kitchen.hygieneRating != nil ? "The local council gives the hygiene rating, and the Food Standards Agency publishes it. " : "") + (kitchen.documentsProvided ? "The seller has provided registration, hygiene and insurance references. " : "") + "Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.") }
             }
         }
         .onScrollPhaseChange { _, phase in if phase == .interacting { tapped = nil } }

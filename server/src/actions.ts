@@ -24,6 +24,8 @@ export type Context = {
   findFoodBusinesses: (name: string, area: string) => Promise<FoodBusiness[]>
   /** Missing means test mode: orders are confirmed without taking money. */
   payments?: Payments
+  /** Pretend orders only: kitchens open without documents. */
+  trial?: boolean
 }
 export class ActionError extends Error {
   status: number
@@ -607,6 +609,7 @@ action('save_kitchen', 'kitchen', false,
         ? { ...all, foodId: null, foodRating: null, ...(existing.status !== 'suspended' && { status: 'draft', registrationRef: null, checkNotes: '[]' }) }
         // The rating belongs to the listed name, so it is hidden until the new name is checked.
         : existing.name !== row.name && !existing.registeredName ? { ...all, foodRating: null, checkAt: c.now().getTime() } : all)
+      if (c.trial && existing?.status !== 'suspended') await c.db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01', checkAt = NULL WHERE ownerId = ?", c.user.id)
       const saved = await myKitchen(c)
       return { result: { id: saved.id as string, status: saved.status as string }, replaced: existing?.photoId }
     }))
