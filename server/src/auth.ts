@@ -9,7 +9,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('base6
 const appSession = 90 * 86400_000
 export const accessLife = 3600_000
 
-export type Kind = 'app' | 'access' | 'refresh' | 'code'
+export type Kind = 'app' | 'access' | 'refresh' | 'code' | 'reset'
 type TokenRow = { userId: string; kind: Kind; clientId: string; scopes: string; expiresAt: number; redirectUri: string | null; challenge: string | null }
 
 export async function issue(db: Db, kind: Kind, userId: string, clientId: string, scopes: Scope[], life: number, code?: { redirectUri: string; challenge: string }) {
@@ -20,8 +20,8 @@ export async function issue(db: Db, kind: Kind, userId: string, clientId: string
   return token
 }
 
-/** Codes and refresh tokens work once, so they are deleted as they are read. */
-export function consume(db: Db, token: string, kind: 'code' | 'refresh') {
+/** Codes, refresh tokens and reset links work once, so they are deleted as they are read. */
+export function consume(db: Db, token: string, kind: 'code' | 'refresh' | 'reset') {
   return db.get('DELETE FROM tokens WHERE hash = ? AND kind = ? AND expiresAt > ? RETURNING *', hash(token), kind, Date.now()) as Promise<TokenRow | undefined>
 }
 
@@ -50,15 +50,19 @@ export async function checkPassword(db: Db, emailInput: unknown, password: unkno
   return user
 }
 
+async function lock(password: string) {
+  if (password.length < 10 || password.length > 200) throw new ActionError('Use a password with at least 10 characters.')
+  const salt = randomBytes(16).toString('hex')
+  return `${salt}:${(await derive(password, salt, 64)).toString('hex')}`
+}
+
 export async function signUp(db: Db, input: Record<string, unknown>) {
   const email = String(input.email ?? '').trim().toLowerCase()
   const password = String(input.password ?? '')
   const name = String(input.name ?? '').trim()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new ActionError('Enter a valid email address.')
-  if (password.length < 10 || password.length > 200) throw new ActionError('Use a password with at least 10 characters.')
   if (!name || name.length > 80) throw new ActionError('Enter your name.')
-  const salt = randomBytes(16).toString('hex')
-  const stored = `${salt}:${(await derive(password, salt, 64)).toString('hex')}`
+  const stored = await lock(password)
   const added = await db.run('INSERT INTO users (id, email, password, name) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', randomUUID(), email, stored, name)
   if (!added) throw new ActionError('An account with this email already exists. Sign in instead.', 409)
   return signIn(db, input)
@@ -67,6 +71,26 @@ export async function signUp(db: Db, input: Record<string, unknown>) {
 export async function signIn(db: Db, input: Record<string, unknown>) {
   const user = await checkPassword(db, input.email, input.password)
   return { token: await issue(db, 'app', user.id, 'app', user.isAdmin ? ['order', 'kitchen', 'admin'] : ['order', 'kitchen'], appSession) }
+}
+
+/** A link that lets one person choose a new password, once, within a day. A new link replaces the last one. */
+export async function resetLink(db: Db, baseUrl: string, email: string) {
+  const user = await db.get('SELECT id FROM users WHERE email = ?', email.trim().toLowerCase())
+  if (!user) throw new ActionError('No account with that email.', 404)
+  await db.run("DELETE FROM tokens WHERE userId = ? AND kind = 'reset'", user.id)
+  return `${baseUrl}/reset/${await issue(db, 'reset', user.id, 'app', [], 86400_000)}`
+}
+
+/** Signs out every device and assistant, in case someone else had the old password. */
+export async function resetPassword(db: Db, token: string, password: unknown) {
+  const stored = await lock(String(password ?? ''))
+  await db.atomically(async db => {
+    const link = await consume(db, token, 'reset')
+    if (!link) throw new ActionError('This link has expired or was already used. Ask us for a new one.', 410)
+    await db.run('UPDATE users SET password = ? WHERE id = ?', stored, link.userId)
+    await db.run('DELETE FROM tokens WHERE userId = ?', link.userId)
+    await db.run('DELETE FROM signInFailures WHERE email = (SELECT email FROM users WHERE id = ?)', link.userId)
+  })
 }
 
 /** Orders stay for the kitchen's records, with the buyer's personal details removed. */
