@@ -4,16 +4,25 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -26,11 +35,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -93,7 +107,13 @@ class MainActivity : ComponentActivity() {
             composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) }
             composable<Selling> { SignedIn("Sell from your kitchen") { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }
             composable<SellerOrderPage> { entry -> SellerOrderScreen(entry.toRoute<SellerOrderPage>().id) }
-            composable<Account> { SignedIn("Your account") { AccountScreen() } }
+            composable<Account> { SignedIn("Your account") { AccountScreen { u ->
+                when (u.opens) {
+                    "order" -> nav.navigate(OrderPage(u.orderId!!))
+                    "kitchenOrder" -> nav.navigate(SellerOrderPage(u.orderId!!))
+                    else -> nav.navigate(Selling) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                }
+            } } }
         }
     }
 }
@@ -146,24 +166,79 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun AccountScreen() {
-    var notices by remember { mutableStateOf<List<Notice>>(emptyList()) }
+@Composable private fun AccountScreen(onOpen: (Update) -> Unit) {
+    var updates by remember { mutableStateOf<List<Update>?>(null) }
+    var all by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    Refresh { notices = Session.call<NoticeList>("list_notifications").notifications }
+    Refresh(everySeconds = 15) { updates = Session.call<UpdateList>("get_updates").updates }
+    val list = updates ?: return Waiting()
+    val todo = list.filter { it.state == "todo" }
+    val doing = list.filter { it.state == "doing" }
+    val past = list - todo.toSet() - doing.toSet()
     Page {
-        item { Title("Account"); Heading("Updates"); if (notices.isEmpty()) Quiet("Order updates and last calls from kitchens you follow appear here.") }
-        items(notices.size, { notices[it].id }) { Column(Modifier.padding(vertical = 8.dp)) { Text(notices[it].title, fontWeight = FontWeight.SemiBold); Text(notices[it].body) } }
         item {
-            TextButton({ Session.signOut() }) { Text("Sign out") }
-            TextButton({ deleting = !deleting }) { Text("Delete account") }
+            Title("Account")
+            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(10.dp)) {
+                Tally("todo", todo.size, "To do", Modifier.weight(1f)); Tally("doing", doing.size, "In progress", Modifier.weight(1f))
+                Tally("done", past.count { it.state == "done" }, "Done", Modifier.weight(1f))
+            }
+        }
+        if (todo.isNotEmpty()) { item { Heading("To do") }; items(todo.size, { todo[it].id }) { UpdateRow(todo[it], onOpen) } }
+        if (doing.isNotEmpty()) { item { Heading("In progress") }; items(doing.size, { doing[it].id }) { UpdateRow(doing[it], onOpen) } }
+        if (past.isNotEmpty()) {
+            val shown = if (all) past else past.take(5)
+            item { Heading("Earlier") }; items(shown.size, { shown[it].id }) { UpdateRow(shown[it], onOpen) }
+            if (past.size > shown.size) item { TextButton({ all = true }) { Text("Show all ${past.size}") } }
+        }
+        item {
+            HorizontalDivider(Modifier.padding(top = 24.dp, bottom = 8.dp))
+            TextButton({ Session.signOut() }) { Icon(painterResource(R.drawable.ic_logout), null); Text("Sign out", Modifier.padding(start = 12.dp)) }
+            TextButton({ deleting = !deleting }) { Icon(painterResource(R.drawable.ic_delete), null); Text("Delete account", Modifier.padding(start = 12.dp)) }
             if (deleting) {
                 Text("This removes your details and closes your kitchen if you have one. It can't be undone.")
                 Field("Email", email, keyboard = KeyboardType.Email) { email = it }
                 Field("Password", password, keyboard = KeyboardType.Password) { password = it }
                 Act("Delete account", enabled = email.isNotBlank() && password.isNotEmpty(), quiet = true) { Session.deleteAccount(email, password) }
             }
+        }
+    }
+}
+
+/** Colour, picture and words together, so nothing depends on seeing colour. */
+private fun look(state: String): Triple<Int, Color, Color> = when (state) {
+    "todo" -> Triple(R.drawable.ic_error, Color(0xFFFFB74D), Color(0xFF3A2100))
+    "doing" -> Triple(R.drawable.ic_timer, Color(0xFF8CCBF0), Color(0xFF00304A))
+    "done" -> Triple(R.drawable.ic_check_circle, Color(0xFF8FD6A0), Color(0xFF05391A))
+    "stopped" -> Triple(R.drawable.ic_cancel, Color(0xFFC9CED3), Color(0xFF2B3136))
+    else -> Triple(R.drawable.ic_campaign, Color(0xFFC9CED3), Color(0xFF2B3136))
+}
+
+@Composable private fun Tally(state: String, count: Int, label: String, modifier: Modifier) {
+    val (icon, back, front) = look(state)
+    Column(modifier.background(back, RoundedCornerShape(20.dp)).padding(14.dp).clearAndSetSemantics { contentDescription = "$count $label" }) {
+        Icon(painterResource(icon), null, tint = front)
+        Text("$count", color = front, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(label, color = front, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
+
+@Composable private fun UpdateRow(u: Update, onOpen: (Update) -> Unit) {
+    val (icon, back, front) = look(u.state)
+    Row(
+        Modifier.fillMaxWidth().then(if (u.opens != null) Modifier.clickable { onOpen(u) } else Modifier).padding(vertical = 10.dp).semantics(mergeDescendants = true) {},
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, Modifier.background(back, CircleShape).padding(8.dp), tint = front)
+        Column(Modifier.weight(1f)) {
+            Text(u.title, fontWeight = FontWeight.SemiBold)
+            if (u.state == "news") Quiet(u.label)
+            u.dueAt?.let { Quiet(shortTime(it)) }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            u.amountPence?.let { Text(pounds(it) + if (u.payWith == "cash") " cash" else if (u.payWith == "card") " card" else "", fontWeight = FontWeight.Medium) }
+            if (u.state != "news") Text(u.label, Modifier.widthIn(max = 130.dp).background(back, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), color = front, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
         }
     }
 }

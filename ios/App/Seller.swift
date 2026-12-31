@@ -153,7 +153,7 @@ struct SellerOrderView: View {
     var body: some View {
         List {
             Section {
-                Text(order.statusText).font(.title.bold())
+                Text(order.status == "placed" ? "Needs your answer" : order.statusText).font(.title.bold())
                 LabeledContent("For", value: order.buyerName ?? "")
                 LabeledContent(order.fulfilment == "pickup" ? "Pickup" : "Delivery") { Text(order.due, format: .dateTime.weekday().day().month().hour().minute()) }
                 if let address = order.deliveryAddress { Text(address).textSelection(.enabled) }

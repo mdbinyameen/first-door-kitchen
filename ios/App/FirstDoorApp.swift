@@ -2,13 +2,14 @@ import SwiftUI
 
 @main struct FirstDoorApp: App {
     @State private var session = Session.shared
+    @State private var tab = "nearby"
     var body: some Scene {
         WindowGroup {
-            TabView {
-                Tab("Nearby", systemImage: "fork.knife") { BrowseView() }
-                Tab("Orders", systemImage: "bag") { SignedIn("See your orders") { OrdersView() } }
-                Tab("My kitchen", systemImage: "frying.pan") { SignedIn("Sell from your kitchen") { SellerView() } }
-                Tab("Account", systemImage: "person") { SignedIn("Your account") { AccountView() } }
+            TabView(selection: $tab) {
+                Tab("Nearby", systemImage: "fork.knife", value: "nearby") { BrowseView() }
+                Tab("Orders", systemImage: "bag", value: "orders") { SignedIn("See your orders") { OrdersView() } }
+                Tab("My kitchen", systemImage: "frying.pan", value: "kitchen") { SignedIn("Sell from your kitchen") { SellerView() } }
+                Tab("Account", systemImage: "person", value: "account") { SignedIn("Your account") { AccountView { tab = "kitchen" } } }
             }
             .tint(.doorBlue)
             .environment(session)
@@ -51,7 +52,9 @@ struct SignInForm: View {
 
 struct AccountView: View {
     @Environment(Session.self) private var session
-    @State private var notices: [Notice] = []
+    let openKitchen: () -> Void
+    @State private var updates: [Update]?
+    @State private var all = false
     @State private var problem: String?
     @State private var deleting = false
     @State private var email = ""
@@ -60,23 +63,30 @@ struct AccountView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Updates") {
-                    if notices.isEmpty { Text("Order updates and last calls from kitchens you follow appear here.").foregroundStyle(.secondary) }
-                    ForEach(notices) { notice in
-                        VStack(alignment: .leading) {
-                            Text(notice.title).font(.headline)
-                            Text(notice.body)
-                            Text(Date(timeIntervalSince1970: notice.createdAt / 1000), format: .relative(presentation: .named)).font(.footnote).foregroundStyle(.secondary)
+                if let updates {
+                    let todo = updates.filter { $0.state == "todo" }, doing = updates.filter { $0.state == "doing" }
+                    let past = updates.filter { $0.state != "todo" && $0.state != "doing" }
+                    Section {
+                        HStack(spacing: 10) {
+                            tally("todo", todo.count, "To do"); tally("doing", doing.count, "In progress"); tally("done", past.count { $0.state == "done" }, "Done")
+                        }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    }
+                    if !todo.isEmpty { Section("To do") { ForEach(todo, content: row) } }
+                    if !doing.isEmpty { Section("In progress") { ForEach(doing, content: row) } }
+                    if !past.isEmpty {
+                        Section("Earlier") {
+                            ForEach(all ? past : Array(past.prefix(5)), content: row)
+                            if !all && past.count > 5 { Button("Show all \(past.count)") { all = true } }
                         }
                     }
-                }
+                } else { ProgressView().frame(maxWidth: .infinity) }
                 Section {
-                    Button("Sign out") { session.signOut() }
-                    Button("Delete account", role: .destructive) { deleting = true }
+                    Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { session.signOut() }
+                    Button("Delete account", systemImage: "trash", role: .destructive) { deleting = true }
                 }
             }
             .navigationTitle("Account")
-            .task { await load() }.refreshable { await load() }
+            .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }.refreshable { await load() }
             .alert("Delete your account?", isPresented: $deleting) {
                 TextField("Email", text: $email).textInputAutocapitalization(.never)
                 SecureField("Password", text: $password)
@@ -89,7 +99,67 @@ struct AccountView: View {
         }
     }
     private func load() async {
-        do { let list: NoticeList = try await session.call("list_notifications"); notices = list.notifications }
-        catch is CancellationError {} catch { problem = error.localizedDescription }
+        do { let list: UpdateList = try await session.call("get_updates"); updates = list.updates }
+        catch { if updates == nil && !Task.isCancelled { problem = error.localizedDescription } }
+    }
+
+    /// Colour, picture and words together, so nothing depends on seeing colour.
+    private func look(_ state: String) -> (symbol: String, back: Color, front: Color) {
+        switch state {
+        case "todo": ("exclamationmark.circle.fill", .adaptive(0xFFB74D, 0xFFB74D), .adaptive(0x3A2100, 0x3A2100))
+        case "doing": ("timer", .adaptive(0x8CCBF0, 0x8CCBF0), .adaptive(0x00304A, 0x00304A))
+        case "done": ("checkmark.circle.fill", .adaptive(0x8FD6A0, 0x8FD6A0), .adaptive(0x05391A, 0x05391A))
+        case "stopped": ("xmark.circle.fill", .adaptive(0xC9CED3, 0xC9CED3), .adaptive(0x2B3136, 0x2B3136))
+        default: ("megaphone.fill", .adaptive(0xC9CED3, 0xC9CED3), .adaptive(0x2B3136, 0x2B3136))
+        }
+    }
+    private func tally(_ state: String, _ count: Int, _ label: String) -> some View {
+        let look = look(state)
+        return VStack(alignment: .leading, spacing: 2) {
+            Image(systemName: look.symbol); Text("\(count)").font(.title.bold()); Text(label).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(look.front).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(look.back, in: .rect(cornerRadius: 20))
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(count) \(label)")
+    }
+    @ViewBuilder private func row(_ update: Update) -> some View {
+        switch update.opens {
+        case "order": NavigationLink { OrderView(orderId: update.orderId ?? "") } label: { line(update) }
+        case "kitchenOrder": NavigationLink { KitchenOrderPage(orderId: update.orderId ?? "") } label: { line(update) }
+        case "kitchen": Button(action: openKitchen) { line(update) }.tint(.primary)
+        default: line(update)
+        }
+    }
+    private func line(_ update: Update) -> some View {
+        let look = look(update.state)
+        return HStack(spacing: 12) {
+            Image(systemName: look.symbol).foregroundStyle(look.front).frame(width: 38, height: 38).background(look.back, in: .circle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(update.title).fontWeight(.semibold)
+                if update.state == "news" { Text(update.label).font(.subheadline).foregroundStyle(.secondary) }
+                if let due = update.dueAt.flatMap({ try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }) {
+                    Text(due, format: .dateTime.weekday().day().month().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 4) {
+                if let pence = update.amountPence { Text(pounds(pence) + (update.payWith == "cash" ? " cash" : update.payWith == "card" ? " card" : "")).font(.subheadline.weight(.medium)) }
+                if update.state != "news" { Text(update.label).font(.footnote.weight(.semibold)).multilineTextAlignment(.center).foregroundStyle(look.front).padding(.horizontal, 10).padding(.vertical, 4).background(look.back, in: .capsule) }
+            }
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+/// Opens one of the kitchen's orders from its id.
+private struct KitchenOrderPage: View {
+    @Environment(Session.self) private var session
+    let orderId: String
+    @State private var order: Order?
+    @State private var problem: String?
+    var body: some View {
+        Group { if let order { SellerOrderView(order: order) } else { ProgressView() } }
+            .task {
+                do { let list: OrderList = try await session.call("list_kitchen_orders", ["includeFinished": true]); order = list.orders.first { $0.id == orderId } }
+                catch { problem = error.localizedDescription }
+            }.failure($problem)
     }
 }
