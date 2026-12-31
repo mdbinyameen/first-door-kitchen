@@ -52,4 +52,6 @@ class RulesTest {
         assertEquals("2027-01-09T11:00:00Z", slot("2027-01-04T10:00:00Z"))
         assertEquals("2027-01-16T11:00:00Z", slot("2027-01-08T21:00:00Z"))
     }
+
+    @Test fun locationIsRoundedBeforeItLeavesThePhone() = assertEquals(51.58 to -0.02, rounded(51.58431, -0.02162))
 }
