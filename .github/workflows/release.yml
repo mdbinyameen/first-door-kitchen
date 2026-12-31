@@ -11,6 +11,19 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  # The server for container hosts, such as Azure Container Apps.
+  image:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}-server:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "${{ github.token }}"
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" server
+      - run: docker push "$IMAGE"
+
   release:
     needs: ci
     if: github.ref == 'refs/heads/main'
