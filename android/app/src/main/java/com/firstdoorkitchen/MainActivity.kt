@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
@@ -140,8 +142,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable fun Page(footer: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = Column {
-    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), content = content)
+@Composable fun Page(state: LazyListState = rememberLazyListState(), footer: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = Column {
+    LazyColumn(Modifier.weight(1f), state, contentPadding = PaddingValues(20.dp), content = content)
     footer()
 }
 

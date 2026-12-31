@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
@@ -32,12 +34,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -174,7 +180,19 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             dismissButton = { TextButton({ replacing = null }) { Text("Keep basket") } },
             title = { Text("Start a new basket?") }, text = { Text(if (basket != null) "Food that is ready now needs its own order." else "Your basket has food from ${Basket.current?.kitchen?.name}. Each order goes to one kitchen.") })
     }
-    Page {
+    val sections = k.sections
+    // The list is the kitchen, then the tabs, then each section's heading and dishes.
+    val starts = sections.runningFold(2) { at, (_, dishes) -> at + 1 + dishes.size }
+    val list = rememberLazyListState()
+    val tabHeight = with(LocalDensity.current) { 48.dp.roundToPx() }
+    var tapped by remember { mutableStateOf<Int?>(null) }
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) tapped = null }
+    val reading by remember(starts) { derivedStateOf {
+        val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index >= 2 && it.offset + it.size > tabHeight }?.index ?: 2
+        starts.indexOfLast { it <= top }.coerceIn(0, maxOf(0, sections.lastIndex))
+    } }
+    Page(list) {
         item {
             FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(220.dp), k.dishes.firstOrNull()?.category)
             Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -188,10 +206,18 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             }
             Text(k.about, Modifier.padding(vertical = 12.dp))
             KitchenFacts(k, all = true)
-            Heading("Menu")
+            Spacer(Modifier.height(12.dp))
         }
-        items(k.dishes.size, { k.dishes[it].id }) { index ->
-            val dish = k.dishes[index]
+        stickyHeader {
+            val current = (tapped ?: reading).coerceIn(0, maxOf(0, sections.lastIndex))
+            if (sections.size > 1) PrimaryScrollableTabRow(current, edgePadding = 0.dp) {
+                sections.forEachIndexed { i, (label, _) -> Tab(i == current, { tapped = i; scope.launch { list.animateScrollToItem(starts[i], -tabHeight) } }, Modifier.height(48.dp)) { Text(label) } }
+            }
+        }
+        sections.forEach { (label, dishes) ->
+        item(label) { Heading(label) }
+        items(dishes.size, { dishes[it].id }) { index ->
+            val dish = dishes[index]
             val count = basket?.counts?.get(dish.id) ?: 0
             var details by rememberSaveable { mutableStateOf(false) }
             Column(Modifier.padding(vertical = 14.dp)) {
@@ -218,6 +244,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 }
             }
             HorizontalDivider()
+        }
         }
         item {
             if (k.reviews.isNotEmpty()) Heading("Reviews")
