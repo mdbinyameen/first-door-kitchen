@@ -109,7 +109,9 @@ export async function paymentEvent(c: Context, event: PaymentEvent) {
     if (!order || order.stripeAccountId !== event.account || order.checkoutId !== event.checkoutId) return console.error(`Ignored a payment that is not ours: ${event.paymentId}`)
     if (order.paymentId) return
     await update(c.db, 'orders', order.id, { paymentId: event.paymentId })
-    if (order.status === 'awaiting_payment' && order.payBy > c.now().getTime() && order.kitchenStatus === 'live') return orderPlaced(c, order, order.ownerId)
+    // Stripe's page can stay open after ready-now food can no longer be collected.
+    const inTime = order.payBy > c.now().getTime() && Date.parse(order.dueAt) > c.now().getTime()
+    if (order.status === 'awaiting_payment' && inTime && order.kitchenStatus === 'live') return orderPlaced(c, order, order.ownerId)
     await update(c.db, 'orders', order.id, { status: 'cancelled', payment: 'refunded', refundAt: c.now().getTime() })
     await notify(c, order.buyerId, 'Order not placed', 'Your payment arrived after the order had closed. You will be refunded.', { orderId: order.id })
   })

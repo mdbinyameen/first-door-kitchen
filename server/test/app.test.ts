@@ -372,6 +372,43 @@ test('a busy kitchen takes no new orders until midnight', async () => {
   assert.equal((await ok('get_kitchen', { kitchenId })).paused, false)
 })
 
+test('a surprise bag shows every possible allergen, sells out, and is collected with the PIN', async () => {
+  const before = clock
+  const nutty = await ok('save_dish', { ...dish, name: 'Nut cake', diets: ['vegetarian'], allergens: answers({ nuts: 'contains', fish: 'may_contain' }), allergenDetail: 'almond' }, seller)
+  const offer = { dishIds: [dishId, nutty.id], count: 2, pricePence: 400, usualPence: 1200, from: '12:00', until: '14:00', safeToEat: true }
+  try {
+    clock = new Date('2027-01-04T11:00:00Z') // a Monday, when this kitchen is closed for ordering ahead
+    await fails('offer_bag', { ...offer, until: '11:10' }, seller, /30 minutes/)
+    await fails('offer_bag', { ...offer, pricePence: 1200 }, seller, /lower/)
+    await fails('offer_bag', { ...offer, dishIds: ['nope'] }, seller, /not found/)
+    await ok('pause_orders', { paused: true }, seller)
+    const bag = await ok('offer_bag', offer, seller)
+    assert.deepEqual([bag.allergens.fish, bag.allergens.nuts, bag.allergens.milk, bag.allergenDetail, bag.diets], ['contains', 'contains', 'does_not_contain', 'almond', []])
+    const ready = async (extra = {}) => (await ok('search_kitchens', { postcode: 'E17 7JN', readyNow: true, ...extra })).kitchens
+    assert.deepEqual((await ready()).map((k: any) => k.dishes.map((d: any) => [d.name, d.bag.left])), [[['Surprise bag', 2]]])
+    assert.equal((await ready({ avoidAllergens: ['nuts'] })).length, 0)
+    const wants = (extra = {}) => order({ items: [{ dishId: bag.id, quantity: 1 }], ...extra })
+    await fails('place_order', wants({ items: [{ dishId: bag.id, quantity: 1 }, { dishId, quantity: 1 }] }), buyer, /on its own/)
+    await fails('place_order', wants({ allergyNote: 'nuts' }), buyer, /already made/)
+    await fails('place_order', wants({ items: [{ dishId: bag.id, quantity: 3 }] }), buyer, /Only 2/)
+    const mine = await ok('place_order', wants(), buyer)
+    assert.deepEqual([mine.dueAt, mine.collectFrom], ['2027-01-04T14:00:00.000Z', '2027-01-04T12:00:00.000Z'])
+    await pay(mine)
+    const paid = await ok('get_order', { orderId: mine.id }, buyer)
+    assert.deepEqual([paid.status, paid.answerBy, !!paid.pickup, !!paid.pin], ['ready', null, true, true])
+    await fails('cancel_order', { orderId: mine.id }, buyer, /./)
+    await complete(mine.id)
+    const last = await ok('place_order', wants(), buyer)
+    assert.equal((await ready()).length, 0, 'sold out')
+    clock = new Date('2027-01-04T14:00:00Z')
+    assert.equal((await pay(last)).status, 409, 'too late to collect')
+    assert.ok((await ok('get_kitchen', { kitchenId })).dishes.every((d: any) => !d.bag))
+    assert.ok((await ok('get_pantry', {}, seller)).recipes.every((r: any) => r.name !== 'Surprise bag'))
+  } finally { clock = before }
+  await ok('pause_orders', { paused: false }, seller)
+  await ok('set_dish_active', { dishId: nutty.id, active: false }, seller)
+})
+
 test('repeated wrong passwords are slowed down', async () => {
   const wrong = () => post('/auth/sign-in', { email: 'seller@example.com', password: 'nope' })
   for (let i = 0; i < 8; i++) assert.equal((await wrong()).status, 401)

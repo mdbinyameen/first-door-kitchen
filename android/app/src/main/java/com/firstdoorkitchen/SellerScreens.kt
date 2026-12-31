@@ -69,6 +69,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         form == "documents" -> return DocumentsForm(done)
         form == "pantry" -> return PantryScreen(done)
         form == "money" -> return MoneyScreen(done)
+        form == "bag" -> return BagForm(kitchen?.dishes.orEmpty().filter { it.bag == null }, done)
         form.startsWith("dish:") -> return DishForm(kitchen?.dishes?.find { it.id == form.removePrefix("dish:") }, done)
     }
     val k = kitchen ?: return Page {
@@ -96,7 +97,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         items(orders.size, { orders[it].id }) {
             val o = orders[it]
             Column(Modifier.fillMaxWidth().clickable { onOrder(o.id) }.padding(vertical = 10.dp)) {
-                Text(shortTime(o.dueAt), fontWeight = FontWeight.SemiBold)
+                Text(o.time, fontWeight = FontWeight.SemiBold)
                 Text(o.items.joinToString { i -> "${i.quantity} × ${i.name}" })
                 Text(o.answerBy?.let { "Answer by ${shortTime(it)}" } ?: if (o.status == "placed") "Needs your answer" else o.statusText, color = if (o.status == "placed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 if (o.allergyNote != null) Text("Has an allergy note", fontWeight = FontWeight.Bold)
@@ -110,10 +111,10 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     FoodPicture(dish.smallPhotoUrl, Modifier.size(44.dp), dish.category)
                     Column(Modifier.weight(1f)) {
-                        Text(dish.name, fontWeight = FontWeight.Medium); Quiet(if (dish.active) pounds(dish.pricePence) else "Hidden")
-                        if (dish.photoUrl == null) Text("Needs a photo", color = MaterialTheme.colorScheme.primary)
+                        Text(dish.name, fontWeight = FontWeight.Medium); Quiet(if (!dish.active) "Hidden" else dish.bag?.let { "${pounds(dish.pricePence)}, ${it.left} left, until ${clock(it.until)}" } ?: pounds(dish.pricePence))
+                        if (dish.photoUrl == null && dish.bag == null) Text("Needs a photo", color = MaterialTheme.colorScheme.primary)
                     }
-                    IconButton({ form = "dish:${dish.id}" }) { Icon(painterResource(R.drawable.ic_edit), "Edit ${dish.name}") }
+                    if (dish.bag == null) IconButton({ form = "dish:${dish.id}" }) { Icon(painterResource(R.drawable.ic_edit), "Edit ${dish.name}") }
                     IconButton({ scope.launch { try { Session.run("set_dish_active", "dishId" to dish.id, "active" to !dish.active); load() } catch (e: ApiException) { problem = e.message } } }) {
                         Icon(painterResource(if (dish.active) R.drawable.ic_visibility else R.drawable.ic_visibility_off), if (dish.active) "Hide ${dish.name}" else "Show ${dish.name}")
                     }
@@ -121,7 +122,10 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             }
         }
         item {
-            Button({ form = "dish:" }) { Text("Add a dish") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ form = "dish:" }) { Text("Add a dish") }
+                if (k.status == "live" && k.dishes.any { it.bag == null }) OutlinedButton({ form = "bag" }) { Text("🛍️ Sell food today") }
+            }
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { OutlinedButton({ form = "pantry" }) { Text("Stock and recipes") }; OutlinedButton({ form = "money" }) { Text("Money") } }
             if (k.status == "live") {
                 Heading("Last call")
@@ -181,7 +185,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         item {
             Title(if (o.status == "placed") "Needs your answer" else o.statusText)
             o.answerBy?.let { Text("Answer by ${shortTime(it)}, or it is cancelled.", fontWeight = FontWeight.Bold) }
-            Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", shortTime(o.dueAt))
+            Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", o.time)
             o.deliveryAddress?.let { Text(it) }
             o.paidInPerson?.let { Text(if (o.payment == "due") "Collect ${pounds(o.totalPence)} $it" else "Paid $it", fontWeight = FontWeight.Bold) } ?: if (o.payment == "paid") Text("Paid online") else Unit
             OrderItems(o)

@@ -12,8 +12,8 @@ struct SellerView: View {
     @State private var calling = false
 
     enum Sheet: Identifiable {
-        case settings, documents, dish(Dish?)
-        var id: String { switch self { case .settings: "settings"; case .documents: "documents"; case .dish(let dish): dish?.id ?? "new" } }
+        case settings, documents, bag, dish(Dish?)
+        var id: String { switch self { case .settings: "settings"; case .documents: "documents"; case .bag: "bag"; case .dish(let dish): dish?.id ?? "new" } }
     }
 
     var body: some View {
@@ -33,7 +33,7 @@ struct SellerView: View {
                         ForEach(orders) { order in
                             NavigationLink { SellerOrderView(order: order) } label: {
                                 VStack(alignment: .leading) {
-                                    Text(order.due, format: .dateTime.weekday().day().month().hour().minute()).font(.headline)
+                                    Text(order.time).font(.headline)
                                     Text(order.items.map { "\($0.quantity) × \($0.name)" }.joined(separator: ", "))
                                     Text(order.answerTime.map { "Answer by \($0)" } ?? (order.status == "placed" ? "Needs your answer" : order.statusText)).foregroundStyle(order.status == "placed" ? Color.doorBlue : .secondary)
                                     if order.allergyNote != nil { Label("Allergy note", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()) }
@@ -43,12 +43,13 @@ struct SellerView: View {
                     }
                     Section("Menu") {
                         ForEach(kitchen.dishes) { dish in
-                            Button { sheet = .dish(dish) } label: {
-                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 44, height: 44); VStack(alignment: .leading) { Text(dish.name); if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.doorBlue) } }; Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
+                            Button { if dish.bag == nil { sheet = .dish(dish) } } label: {
+                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 44, height: 44); VStack(alignment: .leading) { Text(dish.name); if let bag = dish.bag { Text("\(bag.left) left, until \(Order.clock(bag.until))").font(.subheadline).foregroundStyle(.secondary) } else if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.doorBlue) } }; Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
                             }.tint(.primary)
                             .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
                         }
                         Button("Add a dish", systemImage: "plus") { sheet = .dish(nil) }
+                        if kitchen.status == "live", kitchen.dishes.contains(where: { $0.bag == nil }) { Button("Sell food today", systemImage: "bag") { sheet = .bag } }
                         NavigationLink { PantryView() } label: { Label("Stock and recipes", systemImage: "carrot") }
                         NavigationLink { MoneyView() } label: { Label("Money", systemImage: "sterlingsign.circle") }
                     }
@@ -80,6 +81,7 @@ struct SellerView: View {
                 switch $0 {
                 case .settings: KitchenForm(kitchen: kitchen)
                 case .documents: DocumentsForm()
+                case .bag: BagForm(dishes: kitchen?.dishes.filter { $0.bag == nil } ?? [])
                 case .dish(let dish): DishForm(dish: dish)
                 }
             }
@@ -165,7 +167,7 @@ struct SellerOrderView: View {
                 Text(order.status == "placed" ? "Needs your answer" : order.statusText).font(.title.bold())
                 if let time = order.answerTime { Text("Answer by \(time), or it is cancelled.").bold() }
                 LabeledContent("For", value: order.buyerName ?? "")
-                LabeledContent(order.fulfilment == "pickup" ? "Pickup" : "Delivery") { Text(order.due, format: .dateTime.weekday().day().month().hour().minute()) }
+                LabeledContent(order.fulfilment == "pickup" ? "Pickup" : "Delivery", value: order.time)
                 if let address = order.deliveryAddress { Text(address).textSelection(.enabled) }
                 if let how = order.paidInPerson { Text(order.payment == "due" ? "Collect \(pounds(order.totalPence)) \(how)" : "Paid \(how)").bold() } else if order.payment == "paid" { Text("Paid online") }
             }

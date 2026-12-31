@@ -15,7 +15,7 @@ struct OrdersView: View {
                         VStack(alignment: .leading) {
                             Text(order.kitchenName).font(.headline)
                             Text(order.statusText)
-                            Text(order.due, format: .dateTime.weekday().day().month().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
+                            Text(order.time).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -54,7 +54,7 @@ struct OrderView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(order.statusText).font(.title.bold())
                             Text(order.kitchenName)
-                            Text(order.due, format: .dateTime.weekday(.wide).day().month().hour().minute())
+                            Text(order.time)
                             if let time = order.answerTime { Text("Answer due by \(time). No answer cancels the order\(order.payment == "paid" ? " and refunds you" : "").").foregroundStyle(.secondary) }
                         }
                     }.accessibilityElement(children: .combine)

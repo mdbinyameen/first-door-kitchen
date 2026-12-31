@@ -47,14 +47,21 @@ struct RulesTests {
         }
         let basket = Basket(saved: nil), first = kitchen("k", [dish("a", 500), dish("b", 300)])
         basket.set("a", 2, from: first); basket.set("b", 1, from: first)
-        #expect(basket.size == 3 && basket.subtotalPence == 1300 && !basket.belongs(to: "other"))
+        #expect(basket.size == 3 && basket.subtotalPence == 1300 && basket.takes(dish("b", 300), from: "k") && !basket.takes(dish("b", 300), from: "other"))
         basket.update(kitchen("k", [dish("a", 600)]))
         #expect(basket.subtotalPence == 1200)
         #expect(Basket().size == 2)
         basket.set("c", 1, from: kitchen("other", [dish("c", 100)]))
         #expect(basket.counts == ["c": 1])
+        var early = dish("x", 100), late = dish("y", 100)
+        early.bag = Bag(from: "2027-07-01T16:00:00.000Z", until: "2027-07-01T18:00:00.000Z", usualPence: 300, left: 2)
+        late.bag = Bag(from: "2027-07-01T17:00:00.000Z", until: "2027-07-01T19:00:00.000Z", usualPence: 300, left: 2)
+        #expect(!basket.takes(early, from: "other"))
         basket.clear()
         #expect(Basket().isEmpty)
+        basket.set("x", 1, from: kitchen("k", [early, late])); basket.set("y", 1, from: kitchen("k", [early, late]))
+        #expect(basket.collect?.times == "18:00 to 19:00")
+        basket.clear()
     }
 
     @Test func firstSlotRespectsNoticeAndOpeningDays() throws {

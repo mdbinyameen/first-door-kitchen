@@ -11,6 +11,12 @@ import kotlinx.serialization.Serializable
     val size: Int get() = counts.values.sum()
     val subtotalPence: Int get() = dishes.sumOf { it.pricePence * counts.getValue(it.id) }
 
+    /** When ready-now food can be collected. Null for food ordered ahead. */
+    val collect: Bag? get() = dishes.mapNotNull { it.bag }.takeIf { it.isNotEmpty() }?.let { bags -> bags[0].copy(from = bags.maxOf { it.from }, until = bags.minOf { it.until }) }
+
+    /** Ready-now food and food ordered ahead need separate orders. */
+    fun takes(dish: Dish, kitchenId: String): Boolean = kitchen.id == kitchenId && dishes.all { (it.bag == null) == (dish.bag == null) }
+
     fun with(dishId: String, count: Int): Basket? = copy(counts = if (count == 0) counts - dishId else counts + (dishId to count)).takeIf { it.counts.isNotEmpty() }
 
     /** Takes new prices and drops dishes that have left the menu. */
