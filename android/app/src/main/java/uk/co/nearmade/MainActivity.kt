@@ -15,11 +15,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -31,10 +36,10 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -97,6 +103,7 @@ class MainActivity : ComponentActivity() {
     val context = LocalContext.current
     val askForAlerts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val here by nav.currentBackStackEntryAsState()
+    val nearby = here?.destination?.hasRoute(Nearby::class) != false
     val shopping = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(KitchenPage::class) } == true
     val token by Session.token.collectAsStateWithLifecycle()
     val updates by Session.updates.collectAsStateWithLifecycle()
@@ -110,19 +117,22 @@ class MainActivity : ComponentActivity() {
     }
     LaunchedEffect(fromAlert) { if (fromAlert) { nav.navigate(Notifications) { launchSingleTop = true }; onAlertShown() } }
     val onTab = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(Orders::class) || it.hasRoute(Selling::class) } == true
-    Scaffold(topBar = {
-        if (onTab) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp), Arrangement.End) {
-            IconButton({ nav.navigate(Notifications) { launchSingleTop = true } }) {
-                BadgedBox({ if (waiting > 0) Badge { Text("$waiting") } }) { Icon(painterResource(R.drawable.ic_notifications), if (waiting > 0) "Notifications, $waiting to do" else "Notifications") }
-            }
-            IconButton({ nav.navigate(Account) { launchSingleTop = true } }) { Icon(painterResource(R.drawable.ic_person), "Account") }
+    val icons: @Composable () -> Unit = {
+        BadgedBox({ if (waiting > 0) Badge { Text("$waiting") } }) {
+            RoundButton(R.drawable.ic_notifications, if (waiting > 0) "Notifications, $waiting to do" else "Notifications") { nav.navigate(Notifications) { launchSingleTop = true } }
         }
+        RoundButton(R.drawable.ic_person, "Account") { nav.navigate(Account) { launchSingleTop = true } }
+    }
+    Scaffold(contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Horizontal), topBar = {
+        // Nearby and a kitchen draw their own top, up to the edge of the screen.
+        if (onTab && !nearby) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp, Alignment.End)) { icons() }
+        else if (!shopping) Spacer(Modifier.fillMaxWidth().statusBarsPadding())
     }, bottomBar = {
         Column {
         Basket.current?.takeIf { shopping }?.let { basket ->
-            Button({ nav.navigate(BasketPage) }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 52.dp)) {
+            Button({ nav.navigate(BasketPage) }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 56.dp), shape = wide) {
                 Icon(painterResource(R.drawable.ic_shopping_basket), null)
-                Text("View basket (${basket.size})", Modifier.weight(1f).padding(horizontal = 12.dp)); Text(pounds(basket.subtotalPence))
+                Text("View basket (${basket.size})", Modifier.weight(1f).padding(horizontal = 12.dp)); Text(pounds(basket.subtotalPence), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
         }
         NavigationBar {
@@ -130,14 +140,15 @@ class MainActivity : ComponentActivity() {
                 val selected = here?.destination?.hasRoute(route::class) == true
                 NavigationBarItem(selected, {
                     nav.navigate(route) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true; restoreState = true }
-                }, icon = { Icon(painterResource(icon), null) }, label = { Text(label) })
+                }, icon = { Icon(painterResource(icon), null) }, label = { Text(label) }, colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer, indicatorColor = MaterialTheme.colorScheme.primaryContainer, selectedTextColor = MaterialTheme.colorScheme.primary))
             }
         }
         }
     }) { space ->
         NavHost(nav, Nearby, Modifier.padding(space).imePadding()) {
-            composable<Nearby> { BrowseScreen { nav.navigate(KitchenPage(it)) } }
-            composable<KitchenPage> { entry -> KitchenScreen(entry.toRoute<KitchenPage>().id) }
+            composable<Nearby> { BrowseScreen(icons) { nav.navigate(KitchenPage(it)) } }
+            composable<KitchenPage> { entry -> KitchenScreen(entry.toRoute<KitchenPage>().id) { nav.popBackStack() } }
             composable<BasketPage> { BasketScreen({ nav.popBackStack() }) { nav.navigate(OrderPage(it)) { popUpTo<BasketPage> { inclusive = true } } } }
             composable<Orders> { SignedIn("See your orders") { OrdersScreen { nav.navigate(OrderPage(it)) } } }
             composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) { nav.navigate(BasketPage) } }
@@ -155,8 +166,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable fun Page(state: LazyListState = rememberLazyListState(), footer: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = Column {
-    LazyColumn(Modifier.weight(1f), state, contentPadding = PaddingValues(20.dp), content = content)
+@Composable fun Page(state: LazyListState = rememberLazyListState(), top: Dp = 20.dp, footer: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = Column {
+    LazyColumn(Modifier.weight(1f), state, contentPadding = PaddingValues(20.dp, top, 20.dp, 20.dp), content = content)
     footer()
 }
 

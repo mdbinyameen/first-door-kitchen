@@ -5,24 +5,29 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -101,20 +107,32 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         }
         items(orders.size, { orders[it].id }) {
             val o = orders[it]
-            Column(Modifier.fillMaxWidth().clickable { onOrder(o.id) }.padding(vertical = 10.dp)) {
+            val waiting = o.status == "placed"
+            // An order that needs an answer stands out in colour and in words.
+            if (waiting) Column(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(20.dp), Arrangement.spacedBy(6.dp)) {
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimaryContainer) {
+                    Text("New order", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+                    Text(o.answerBy?.let { "Answer by ${shortTime(it)}" } ?: "Needs your answer", fontWeight = FontWeight.Medium)
+                    o.items.forEach { i -> Text("${i.quantity} × ${i.name}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+                    Text("${o.time}. ${pounds(o.totalPence)}")
+                    o.allergyNote?.let { Text("Allergy note: $it", fontWeight = FontWeight.Bold) }
+                }
+                Button({ onOrder(o.id) }, Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 52.dp), shape = wide) { Text("Accept or decline") }
+            }
+            else Column(Modifier.fillMaxWidth().clickable { onOrder(o.id) }.padding(vertical = 10.dp)) {
                 Text(o.time, fontWeight = FontWeight.SemiBold)
                 Text(o.items.joinToString { i -> "${i.quantity} × ${i.name}" })
-                Text(o.answerBy?.let { "Answer by ${shortTime(it)}" } ?: if (o.status == "placed") "Needs your answer" else o.statusText, color = if (o.status == "placed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Quiet(o.statusText)
                 if (o.allergyNote != null) Text("Has an allergy note", fontWeight = FontWeight.Bold)
+                HorizontalDivider(Modifier.padding(top = 10.dp))
             }
-            HorizontalDivider()
         }
         item { Heading("Menu") }
         items(k.dishes.size, { k.dishes[it].id }) {
             val dish = k.dishes[it]
             Column(Modifier.padding(vertical = 6.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoodPicture(dish.smallPhotoUrl, Modifier.size(44.dp), dish.category)
+                    FoodPicture(dish.smallPhotoUrl, Modifier.size(56.dp), dish.category, 16.dp)
                     Column(Modifier.weight(1f)) {
                         Text(dish.name, fontWeight = FontWeight.Medium); Quiet(if (!dish.active) "Hidden" else dish.bag?.let { "${pounds(dish.pricePence)}, ${it.left} left, until ${clock(it.until)}" } ?: pounds(dish.pricePence))
                         if (dish.photoUrl == null && dish.bag == null) Text("Needs a photo", color = MaterialTheme.colorScheme.primary)
@@ -129,7 +147,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ form = "dish:" }) { Text("Add a dish") }
-                if (k.status == "live" && k.dishes.any { it.bag == null }) OutlinedButton({ form = "bag" }) { Text("🛍️ Sell food today") }
+                if (k.status == "live" && k.dishes.any { it.bag == null }) OutlinedButton({ form = "bag" }) { Text("Sell food today") }
             }
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { OutlinedButton({ form = "pantry" }) { Text("Stock and recipes") }; OutlinedButton({ form = "money" }) { Text("Money") } }
             if (k.status == "live") {
@@ -352,7 +370,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
                 Toggle("The ingredients above are complete and correct", listingChecked) { listingChecked = it }
             }
             Heading("Food type")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { foodTypes.forEach { (key, emoji, label) -> FilterChip(type == key, { type = key }, { Text("$emoji $label") }) } }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { foodTypes.forEach { (key, _, label) -> FilterChip(type == key, { type = key }, { Text(label) }) } }
             Heading("Suitable for")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 dietNames.forEach { diet -> FilterChip(diet in diets, { diets = if (diet in diets) diets - diet else diets + diet }, { Text(diet.capital()) }) }

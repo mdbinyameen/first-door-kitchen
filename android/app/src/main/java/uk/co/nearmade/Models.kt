@@ -42,8 +42,8 @@ fun allergenSummary(answers: Map<String, String>, detail: String): String {
 @Serializable data class Point(val lat: Double, val lng: Double)
 
 val foodTypes = listOf(
-    Triple("meals", "🍛", "Meals"), Triple("bakery", "🥐", "Bakery"), Triple("cakes", "🎂", "Cakes and pastries"),
-    Triple("chaat", "🥟", "Chaat and snacks"), Triple("party", "🎉", "Party orders"),
+    Triple("meals", R.drawable.food_meals, "Meals"), Triple("bakery", R.drawable.food_bakery, "Bakery"), Triple("cakes", R.drawable.food_cakes, "Cakes and pastries"),
+    Triple("chaat", R.drawable.food_chaat, "Chaat and snacks"), Triple("party", R.drawable.food_party, "Party orders"),
 )
 val dietNames = listOf("vegetarian", "vegan", "halal")
 fun String.capital(): String = replaceFirstChar(Char::uppercase)
@@ -100,8 +100,11 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     ).joinToString()
 
     /** The menu in parts, ready-now food first. */
-    val sections: List<Pair<String, List<Dish>>> get() = (listOf("🛍️ Ready now" to dishes.filter { it.bag != null }) +
-        foodTypes.map { (key, emoji, label) -> "$emoji $label" to dishes.filter { it.bag == null && it.category == key } }).filter { it.second.isNotEmpty() }
+    val sections: List<Pair<String, List<Dish>>> get() = (listOf("Ready now" to dishes.filter { it.bag != null }) +
+        foodTypes.map { (key, _, label) -> label to dishes.filter { it.bag == null && it.category == key } }).filter { it.second.isNotEmpty() }
+
+    /** The next [count] days this kitchen cooks, from [first]. */
+    fun nextDays(first: LocalDate, count: Int): List<LocalDate> = generateSequence(first) { it.plusDays(1) }.take(60).filter { it.dayOfWeek.value % 7 in openDays }.take(count).toList()
 
     /** The first moment this kitchen can take an order. */
     fun firstSlot(now: ZonedDateTime = ZonedDateTime.now()): ZonedDateTime? {

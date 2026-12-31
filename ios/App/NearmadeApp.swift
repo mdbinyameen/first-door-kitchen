@@ -9,7 +9,7 @@ import SwiftUI
                 Tab("Orders", systemImage: "bag", value: "orders") { SignedIn("See your orders") { OrdersView() } }
                 Tab("My kitchen", systemImage: "frying.pan", value: "kitchen") { SignedIn("Sell from your kitchen") { SellerView() } }
             }
-            .tint(.doorBlue)
+            .tint(.beetroot)
             .environment(session)
             .task(id: session.token) {
                 // Remote push replaces this repeat once an Apple key exists.
@@ -48,7 +48,7 @@ struct SignInForm: View {
             ActionButton(title: isNew ? "Create account" : "Sign in", problem: $problem) {
                 try await session.signIn(email: email, password: password, name: isNew ? name : nil)
             }.disabled(email.isEmpty || password.isEmpty || (isNew && name.isEmpty))
-        }.failure($problem)
+        }.onPeach().failure($problem)
     }
 }
 
@@ -90,7 +90,7 @@ struct AccountView: View {
             List {
                 Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { session.signOut(); dismiss() }
                 Button("Delete account", systemImage: "trash", role: .destructive) { deleting = true }
-            }
+            }.onPeach()
             .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { dismiss() } }
             .alert("Delete your account?", isPresented: $deleting) {
@@ -132,7 +132,7 @@ struct NotificationsView: View {
                         }
                     }
                 } else { ProgressView().frame(maxWidth: .infinity) }
-            }
+            }.onPeach()
             .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { dismiss() } }
             .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }.refreshable { await load() }

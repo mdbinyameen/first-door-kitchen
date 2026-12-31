@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,9 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
@@ -113,12 +116,12 @@ object PhotoPolish {
     } catch (e: Exception) { android.util.Log.i("PhotoPolish", "Background left as it is", e); null }
 }
 
-/** A food photo, or a picture of the food type until the seller adds one. */
-@Composable fun FoodPicture(url: String?, modifier: Modifier = Modifier, type: String? = null) = Box(
-    modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer).clearAndSetSemantics {}, Alignment.Center,
+/** The seller's own photo, or a drawing of the food type until they add one. */
+@Composable fun FoodPicture(url: String?, modifier: Modifier = Modifier, type: String? = null, corner: Dp = 20.dp) = Box(
+    modifier.clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.secondaryContainer).clearAndSetSemantics {}, Alignment.Center,
 ) {
     if (url != null) AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    else Text(foodTypes.find { it.first == type }?.second ?: "🍽️", fontSize = 28.sp)
+    else Image(painterResource(foodTypes.find { it.first == type }?.second ?: R.drawable.food_meals), null, Modifier.fillMaxSize().padding(6.dp))
 }
 
 fun ByteArray.base64(): String = Base64.encodeToString(this, Base64.NO_WRAP)

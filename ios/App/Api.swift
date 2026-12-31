@@ -26,7 +26,9 @@ nonisolated enum FoodType: String, CaseIterable, Identifiable {
     case meals, bakery, cakes, chaat, party
     var id: Self { self }
     var label: String { switch self { case .meals: "Meals"; case .bakery: "Bakery"; case .cakes: "Cakes and pastries"; case .chaat: "Chaat and snacks"; case .party: "Party orders" } }
-    var emoji: String { switch self { case .meals: "🍛"; case .bakery: "🥐"; case .cakes: "🎂"; case .chaat: "🥟"; case .party: "🎉" } }
+    /// The drawing in the asset catalogue.
+    var picture: String { "food-\(rawValue)" }
+    var short: String { String(label.prefix { $0 != " " }) }
 }
 
 nonisolated enum Diet { static let names = ["vegetarian", "vegan", "halal"] }

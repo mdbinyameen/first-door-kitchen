@@ -62,12 +62,21 @@ struct Amount: View {
     var body: some View {
         HStack(spacing: 4) {
             sign(count == 1 ? "trash" : "minus", count == 1 ? "Remove \(name)" : "One less \(name)") { change(count - 1) }
-            Text("\(count)").font(.title3.bold().monospacedDigit()).frame(minWidth: 40).accessibilityLabel("\(count) in basket")
-            sign("plus", "One more \(name)") { change(count + 1) }.disabled(count >= most)
-        }.sensoryFeedback(.selection, trigger: count)
+            Text("\(count)").font(.title3.bold().monospacedDigit()).frame(minWidth: 26).accessibilityLabel("\(count) in basket")
+            PlusButton(meaning: "One more \(name)") { change(count + 1) }.disabled(count >= most)
+        }.background(Color.deepPeach, in: .capsule).sensoryFeedback(.selection, trigger: count)
     }
     private func sign(_ symbol: String, _ meaning: String, _ work: @escaping () -> Void) -> some View {
-        Button(action: work) { Image(systemName: symbol).frame(width: 28, height: 28) }.buttonStyle(.bordered).buttonBorderShape(.circle).frame(minWidth: 44, minHeight: 44).accessibilityLabel(meaning)
+        Button(action: work) { Image(systemName: symbol).frame(width: 28, height: 28) }.frame(width: 44, height: 44).contentShape(.circle).buttonStyle(.borderless).tint(.primary).accessibilityLabel(meaning)
+    }
+}
+
+struct PlusButton: View {
+    @Environment(\.isEnabled) private var enabled
+    let meaning: String, work: () -> Void
+    var body: some View {
+        Button(action: work) { Image(systemName: "plus").font(.body.bold()).foregroundStyle(Color.onBeetroot).frame(width: 44, height: 44).background(Color.beetroot, in: .circle) }
+            .buttonStyle(.borderless).opacity(enabled ? 1 : 0.4).accessibilityLabel(meaning)
     }
 }
 
@@ -82,8 +91,8 @@ private struct BasketBar: ViewModifier {
         content.safeAreaInset(edge: .bottom) {
             if !basket.isEmpty {
                 Button { open = true } label: {
-                    HStack { Label("View basket (\(basket.size))", systemImage: "basket.fill"); Spacer(); Text(pounds(basket.subtotalPence)).monospacedDigit() }.frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal).padding(.vertical, 8)
+                    HStack { Label("View basket (\(basket.size))", systemImage: "basket.fill"); Spacer(); Text(pounds(basket.subtotalPence)).font(.title3.bold()).monospacedDigit() }.frame(maxWidth: .infinity)
+                }.mainButton().padding(.horizontal).padding(.vertical, 8)
             }
         }
         .sheet(isPresented: $open) { BasketView() }

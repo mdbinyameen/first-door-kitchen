@@ -51,6 +51,7 @@ class RulesTest {
         fun slot(now: String) = kitchen.firstSlot(ZonedDateTime.parse(now))!!.toInstant().toString()
         assertEquals("2027-01-09T11:00:00Z", slot("2027-01-04T10:00:00Z"))
         assertEquals("2027-01-16T11:00:00Z", slot("2027-01-08T21:00:00Z"))
+        assertEquals(listOf("2027-01-09", "2027-01-16"), kitchen.nextDays(java.time.LocalDate.parse("2027-01-09"), 2).map { it.toString() })
     }
 
     @Test fun locationIsRoundedBeforeItLeavesThePhone() = assertEquals(51.58 to -0.02, rounded(51.58431, -0.02162))

@@ -7,8 +7,13 @@ extension Color {
         @Sendable func rgb(_ hex: UInt32) -> UIColor { UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1) }
         return Color(uiColor: UIColor { @Sendable in $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
     }
-    static let doorBlue = adaptive(0x0B5D8A, 0x6BB8E0)
-    static let step = adaptive(0xDCE6EC, 0x26343F)
+    static let beetroot = adaptive(0x8A1446, 0xF5A3C0)
+    static let onBeetroot = adaptive(0xFFFFFF, 0x4A0522)
+    static let turmeric = adaptive(0xFFC42E, 0x5A3F00)
+    static let onTurmeric = adaptive(0x2B0F1C, 0xFFE08A)
+    static let peach = adaptive(0xFFF1E9, 0x1E0F16)
+    static let deepPeach = adaptive(0xFFDFCC, 0x432A35)
+    static let card = adaptive(0xFFFFFF, 0x2A1720)
 }
 
 struct SafariView: UIViewControllerRepresentable {
@@ -26,6 +31,10 @@ struct PaymentLink: Identifiable {
 }
 
 extension View {
+    /// The peach page behind a list or form.
+    func onPeach() -> some View { scrollContentBackground(.hidden).background(Color.peach) }
+    /// The one main button of a screen.
+    func mainButton() -> some View { buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 16)).controlSize(.large).foregroundStyle(Color.onBeetroot).tint(.beetroot) }
     func failure(_ message: Binding<String?>) -> some View {
         alert("That didn't work", isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })) {
             Button("OK") {}

@@ -40,17 +40,17 @@ nonisolated enum PhotoPolish {
 }
 
 /// A food photo, or a picture of the food type until the seller adds one.
+/// The seller's own photo, or a drawing of the food type until they add one.
 struct FoodPicture: View {
     let url: URL?
     var type: String?
+    var corner = 20.0
     var body: some View {
-        Color.step.overlay {
+        Color.deepPeach.overlay {
             if let url { AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
-            else { GeometryReader { space in
-                Text(FoodType(rawValue: type ?? "")?.emoji ?? "🍽️").font(.system(size: min(space.size.width, space.size.height) * 0.5)).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } }
+            else { Image((FoodType(rawValue: type ?? "") ?? .meals).picture).resizable().scaledToFit().padding(6) }
         }
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: corner))
         .accessibilityHidden(true)
     }
 }

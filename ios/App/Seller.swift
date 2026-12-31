@@ -32,20 +32,22 @@ struct SellerView: View {
                     Section("Orders") {
                         if orders.isEmpty { Text("New orders appear here.").foregroundStyle(.secondary) }
                         ForEach(orders) { order in
+                            // An order that needs an answer stands out in colour and in words.
+                            let waiting = order.status == "placed"
                             NavigationLink { SellerOrderView(order: order) } label: {
-                                VStack(alignment: .leading) {
+                                if waiting { NewOrder(order: order) } else { VStack(alignment: .leading) {
                                     Text(order.time).font(.headline)
                                     Text(order.items.map { "\($0.quantity) × \($0.name)" }.joined(separator: ", "))
-                                    Text(order.answerTime.map { "Answer by \($0)" } ?? (order.status == "placed" ? "Needs your answer" : order.statusText)).foregroundStyle(order.status == "placed" ? Color.doorBlue : .secondary)
+                                    Text(order.statusText).foregroundStyle(.secondary)
                                     if order.allergyNote != nil { Label("Allergy note", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()) }
-                                }
-                            }
+                                } }
+                            }.listRowBackground(waiting ? Color.turmeric : Color.card)
                         }
                     }
                     Section("Menu") {
                         ForEach(kitchen.dishes) { dish in
                             Button { if dish.bag == nil { sheet = .dish(dish) } } label: {
-                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 44, height: 44); VStack(alignment: .leading) { Text(dish.name); if let bag = dish.bag { Text("\(bag.left) left, until \(Order.clock(bag.until))").font(.subheadline).foregroundStyle(.secondary) } else if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.doorBlue) } }; Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
+                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 56, height: 56); VStack(alignment: .leading) { Text(dish.name); if let bag = dish.bag { Text("\(bag.left) left, until \(Order.clock(bag.until))").font(.subheadline).foregroundStyle(.secondary) } else if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.beetroot) } }; Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
                             }.tint(.primary)
                             .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
                         }
@@ -71,10 +73,10 @@ struct SellerView: View {
                     Section {
                         Text("Cook at home? Sell to people nearby.").font(.title2.bold())
                         Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.")
-                        Button("Set up my kitchen") { sheet = .settings }.buttonStyle(.borderedProminent)
+                        Button("Set up my kitchen") { sheet = .settings }.mainButton()
                     }
                 }
-            }
+            }.onPeach()
             .navigationTitle(kitchen?.name ?? "My kitchen").topIcons()
             .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }
             .refreshable { await load() }
@@ -102,6 +104,20 @@ struct SellerView: View {
         } catch let error as ApiError where error.message.contains("no kitchen yet") { kitchen = nil }
         catch { if !loaded && !Task.isCancelled { problem = error.localizedDescription } }
         loaded = true
+    }
+}
+
+private struct NewOrder: View {
+    let order: Order
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("New order").font(.title2.weight(.heavy))
+            Text(order.answerTime.map { "Answer by \($0)" } ?? "Needs your answer").fontWeight(.medium)
+            ForEach(order.items.indices, id: \.self) { Text("\(order.items[$0].quantity) × \(order.items[$0].name)").font(.headline) }
+            Text("\(order.time). \(pounds(order.totalPence))")
+            if let note = order.allergyNote { Label("Allergy note: \(note)", systemImage: "exclamationmark.triangle.fill").bold() }
+            Text("Accept or decline").fontWeight(.bold)
+        }.foregroundStyle(Color.onTurmeric).padding(.vertical, 6)
     }
 }
 
@@ -193,7 +209,7 @@ struct SellerOrderView: View {
                     Button("Cancel this order", role: .destructive) { cancelling = true }
                 } footer: { if order.status == "out_for_delivery" { Text("The buyer can see your location until you mark this as delivered or leave this screen.") } }
             }
-        }
+        }.onPeach()
         .navigationBarTitleDisplayMode(.inline)
         .alert("Cancel this order?", isPresented: $cancelling) {
             TextField("Reason for the buyer", text: $reason)
@@ -232,7 +248,7 @@ struct FormSheet<Content: View>: View {
     @State private var problem: String?
     var body: some View {
         NavigationStack {
-            Form { content(); ActionButton(title: save, problem: $problem) { try await work(); dismiss() }.disabled(!ready) }
+            Form { content(); ActionButton(title: save, problem: $problem) { try await work(); dismiss() }.disabled(!ready) }.onPeach()
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Close") { dismiss() } }
