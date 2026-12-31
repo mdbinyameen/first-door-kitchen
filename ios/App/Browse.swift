@@ -5,6 +5,8 @@ import SwiftUI
 struct BrowseView: View {
     @Environment(Session.self) private var session
     @AppStorage("postcode") private var postcode = ""
+    @AppStorage("nearMe") private var nearMe = false
+    @State private var here: Point?
     @State private var typed = ""
     @State private var query = ""
     @State private var deliveryOnly = false
@@ -19,21 +21,21 @@ struct BrowseView: View {
     @State private var problem: String?
     @State private var path: [String] = []
 
-    private struct Search: Equatable { var postcode: String, query: String, deliveryOnly: Bool, readyNow: Bool, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
+    private struct Search: Equatable { var nearMe: Bool, postcode: String, query: String, deliveryOnly: Bool, readyNow: Bool, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
 
-    private var search: Search { Search(postcode: postcode, query: query, deliveryOnly: deliveryOnly, readyNow: readyNow, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
+    private var search: Search { Search(nearMe: nearMe, postcode: postcode, query: query, deliveryOnly: deliveryOnly, readyNow: readyNow, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if postcode.isEmpty { welcome } else { VStack(spacing: 0) { choices; if onMap { map } else { list } } }
+                if !placed { welcome } else { VStack(spacing: 0) { choices; if onMap { map } else { list } } }
             }
             .basketBar()
-            .navigationTitle(postcode.isEmpty ? "" : "Near \(postcode)")
+            .navigationTitle(nearMe ? "Near you" : placed ? "Near \(postcode)" : "")
             .navigationDestination(for: String.self) { KitchenView(kitchenId: $0) }
             .topIcons()
             .toolbar {
-                if !postcode.isEmpty { ToolbarItemGroup(placement: .topBarLeading) {
+                if placed { ToolbarItemGroup(placement: .topBarLeading) {
                     Button(onMap ? "List" : "Map", systemImage: onMap ? "list.bullet" : "map") { onMap.toggle() }
                     Menu("Filters", systemImage: avoid.isEmpty && !deliveryOnly ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") {
                         Toggle("Delivers to me", isOn: $deliveryOnly)
@@ -42,7 +44,7 @@ struct BrowseView: View {
                                 Toggle(name.capitalized, isOn: Binding(get: { avoid.contains(name) }, set: { if $0 { avoid.insert(name) } else { avoid.remove(name) } }))
                             }
                         }
-                        Button("Change postcode") { typed = ""; kitchens = nil; postcode = "" }
+                        Button("Change area") { typed = ""; kitchens = nil; here = nil; nearMe = false; postcode = "" }
                     }
                 } }
             }
@@ -54,14 +56,18 @@ struct BrowseView: View {
         }
     }
 
+    private var placed: Bool { nearMe || !postcode.isEmpty }
+
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 8) { ForEach(FoodType.allCases) { FoodPicture(url: nil, type: $0.rawValue).aspectRatio(1, contentMode: .fit) } }
             Text("Home-cooked food from around the corner").font(.title.bold())
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.")
+            ActionButton(title: "Use my location", problem: $problem) { here = try await Here.find(); nearMe = true }.buttonStyle(.borderedProminent).controlSize(.large)
+            Text("Or enter a postcode").foregroundStyle(.secondary)
             TextField("Your postcode", text: $typed).textFieldStyle(.roundedBorder).textContentType(.postalCode)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.search).onSubmit(start)
-            Button(action: start) { Text("Find kitchens").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button(action: start) { Text("Find kitchens").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
                 .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }.padding(24)
     }
@@ -97,12 +103,12 @@ struct BrowseView: View {
         }
         .listStyle(.plain)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, cuisine or kitchen")
-        .refreshable { await load() }
+        .refreshable { here = nil; await load() }
         .overlay {
             if kitchens == nil { ProgressView() }
             else if kitchens!.isEmpty && readyNow { ContentUnavailableView("Nothing is ready right now", systemImage: "bag", description: Text("Tap the heart on a kitchen to hear when it has food to collect today.")) }
             else if kitchens!.isEmpty && search.favourites { ContentUnavailableView("No favourites here yet", systemImage: "heart", description: Text("Tap the heart on a kitchen to keep it here and get its alerts.")) }
-            else if kitchens!.isEmpty { ContentUnavailableView("No kitchens match yet", systemImage: "fork.knife", description: Text("Try another dish, fewer filters or a nearby postcode.")) }
+            else if kitchens!.isEmpty { ContentUnavailableView("No kitchens match yet", systemImage: "fork.knife", description: Text("Try another dish, fewer filters or another area.")) }
         }
     }
 
@@ -121,9 +127,11 @@ struct BrowseView: View {
 
     private func load(from offset: Int = 0) async {
         let asked = search
-        guard !postcode.isEmpty else { return }
+        guard placed else { return }
         do {
-            var input: [String: Any] = ["offset": offset, "postcode": postcode, "query": query, "deliveryOnly": deliveryOnly, "readyNow": readyNow, "favourites": asked.favourites, "radiusKm": asked.favourites ? 50 : 8, "avoidAllergens": Array(avoid), "diets": Array(diets)]
+            if nearMe && here == nil { here = try await Here.find() }
+            var input: [String: Any] = ["offset": offset, "query": query, "deliveryOnly": deliveryOnly, "readyNow": readyNow, "favourites": asked.favourites, "radiusKm": asked.favourites ? 50 : 8, "avoidAllergens": Array(avoid), "diets": Array(diets)]
+            if nearMe, let here { input["lat"] = here.lat; input["lng"] = here.lng } else { input["postcode"] = postcode }
             if let type { input["category"] = type.rawValue }
             let found: KitchenList = try await session.call("search_kitchens", input)
             guard asked == search else { return } // the filters changed while this loaded
@@ -132,7 +140,7 @@ struct BrowseView: View {
             nextOffset = found.nextOffset
         } catch is CancellationError {} catch let error as URLError where error.code == .cancelled {} catch {
             problem = error.localizedDescription
-            if kitchens == nil { typed = postcode; postcode = "" }
+            if kitchens == nil { typed = postcode; nearMe = false; postcode = "" }
         }
     }
 }

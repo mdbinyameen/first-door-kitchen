@@ -93,6 +93,13 @@ test('a kitchen is hidden until staff approve its documents', async () => {
   assert.equal((await ok('search_kitchens', { postcode: 'M1 1AE' })).kitchens.length, 0)
 })
 
+test("a phone's rounded location finds the same kitchens as a postcode", async () => {
+  const near = (await ok('search_kitchens', { lat: 51.58, lng: -0.02 })).kitchens
+  assert.deepEqual([near.length, near[0].distanceKm], [1, 0])
+  assert.equal((await ok('search_kitchens', { lat: 53.48, lng: -2.23 })).kitchens.length, 0)
+  await fails('search_kitchens', { lat: 51.58 }, undefined, /postcode, or both/)
+})
+
 test('every allergen needs an answer', async () => {
   const { celery: _, ...missing } = answers() as Record<string, string>
   await fails('save_dish', { ...dish, allergens: missing }, seller, /celery/)

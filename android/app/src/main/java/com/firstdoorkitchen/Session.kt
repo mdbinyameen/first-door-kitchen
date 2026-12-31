@@ -37,6 +37,11 @@ object Session {
         get() = prefs.getString("postcode", "")!!
         set(value) = prefs.edit { putString("postcode", value) }
 
+    /** Browse around the phone instead of a postcode. The place itself is never saved. */
+    var nearMe: Boolean
+        get() = prefs.getBoolean("nearMe", false)
+        set(value) = prefs.edit { putBoolean("nearMe", value) }
+
     /** A basket saved by an older version of the app may not be readable, and is then dropped. */
     var basket: Basket?
         get() = prefs.getString("basket", null)?.let { runCatching { json.decodeFromString<Basket>(it) }.getOrNull() }

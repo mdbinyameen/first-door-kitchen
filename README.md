@@ -43,6 +43,10 @@ Everything else waits for staff with the reason. Listings are checked again ever
 
 Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review`, `fdk get_kitchen_document` and `fdk review_kitchen`.
 
+## Finding kitchens
+
+Buyers use their phone's location or type a postcode, then choose from a list, nearest first. The phone rounds its location to about 1 km before sending it, and the server does not store it.
+
 ## Photos and writing help
 
 - Kitchens and dishes have photos. Each phone improves light, colour and background itself. It never redraws the food. The server removes location and other hidden details.

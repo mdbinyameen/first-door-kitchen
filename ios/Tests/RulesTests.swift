@@ -75,4 +75,9 @@ struct RulesTests {
         let fridayNight = try Date("2027-01-08T21:00:00Z", strategy: .iso8601)
         #expect(kitchen.firstSlot(after: fridayNight) == (try Date("2027-01-16T11:00:00Z", strategy: .iso8601)))
     }
+
+    @Test func locationIsRoundedBeforeItLeavesThePhone() {
+        let place = Here.rounded(51.58431, -0.02162)
+        #expect(place.lat == 51.58 && place.lng == -0.02)
+    }
 }
