@@ -5,15 +5,15 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val version = providers.gradleProperty("fdkVersion").getOrElse("0.1.0")
-val apiUrl = providers.gradleProperty("fdkApiUrl")
-val keystore = providers.environmentVariable("FDK_KEYSTORE")
+val version = providers.gradleProperty("nearmadeVersion").getOrElse("0.1.0")
+val apiUrl = providers.gradleProperty("nearmadeApiUrl")
+val keystore = providers.environmentVariable("NEARMADE_KEYSTORE")
 
 android {
-    namespace = "com.firstdoorkitchen"
+    namespace = "uk.co.nearmade"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
-        applicationId = "com.firstdoorkitchen.app"
+        applicationId = "uk.co.nearmade.app"
         minSdk = 26
         targetSdk = 37
         versionName = version
@@ -28,9 +28,9 @@ android {
     signingConfigs {
         if (keystore.isPresent) create("upload") {
             storeFile = file(keystore.get())
-            storePassword = System.getenv("FDK_KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("FDK_KEY_ALIAS")
-            keyPassword = System.getenv("FDK_KEY_PASSWORD")
+            storePassword = System.getenv("NEARMADE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("NEARMADE_KEY_ALIAS")
+            keyPassword = System.getenv("NEARMADE_KEY_PASSWORD")
         }
     }
     buildTypes {
@@ -46,7 +46,7 @@ android {
 // Without this, a release could ship pointing at a developer's own computer.
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     val url = apiUrl.orNull
-    doFirst { require(url?.startsWith("https://") == true) { "Release builds need -PfdkApiUrl=https://..." } }
+    doFirst { require(url?.startsWith("https://") == true) { "Release builds need -PnearmadeApiUrl=https://..." } }
 }
 
 dependencies {

@@ -29,7 +29,7 @@ async function lookUpPostcode(postcode: string) {
   return { lat: result.latitude, lng: result.longitude }
 }
 
-const guide = `First Door Kitchen is a UK marketplace for food cooked by registered home kitchens.
+const guide = `Nearmade is a UK marketplace for food cooked by registered home kitchens.
 To order: search_kitchens, get_kitchen, agree items, allergens, time and total with the buyer, place_order, then give the buyer paymentUrl. Only the buyer can pay. Track with get_order.
 To sell: get_my_kitchen, save_kitchen, save_kitchen_document, submit_kitchen_documents, draft_dish and save_dish, then list_kitchen_orders, respond_to_order and update_order_status.
 Money is in pence. Times are UK time. Never guess an allergen answer: use the listed answers, or ask the seller. The same goes for vegan, vegetarian and halal labels.
@@ -68,7 +68,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
 
   const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
     const user = authInfo?.extra?.user as User
-    const server = new McpServer({ name: 'first-door-kitchen', version: '0.1.0' }, { instructions: guide })
+    const server = new McpServer({ name: 'nearmade', version: '0.1.0' }, { instructions: guide })
     for (const a of actions.filter(a => !a.scope || user.scopes.includes(a.scope))) {
       server.registerTool(a.name, {
         description: a.description, inputSchema: a.input,
@@ -86,7 +86,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
   }))
 
   const openapi = {
-    openapi: '3.1.0', info: { title: 'First Door Kitchen', version: '0.1.0', description: guide }, servers: [{ url: baseUrl }],
+    openapi: '3.1.0', info: { title: 'Nearmade', version: '0.1.0', description: guide }, servers: [{ url: baseUrl }],
     components: { securitySchemes: { signIn: { type: 'oauth2', flows: { authorizationCode: {
       authorizationUrl: `${baseUrl}/oauth/authorize`, tokenUrl: `${baseUrl}/oauth/token`,
       scopes: { order: 'Find food and prepare orders', kitchen: 'Manage your kitchen' } } } } } },
@@ -170,7 +170,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       const query = post ? await readBody(req) : Object.fromEntries(url.searchParams)
       const client = await authorizeRequest(query)
       const form = (problem = '') => page('Connect an assistant', `
-        <p><strong>${escape(client.name)}</strong> wants to use your First Door Kitchen account. It will return you to <strong>${escape(new URL(query.redirect_uri).host)}</strong>.</p>
+        <p><strong>${escape(client.name)}</strong> wants to use your Nearmade account. It will return you to <strong>${escape(new URL(query.redirect_uri).host)}</strong>.</p>
         ${problem && `<p class="warn" role="alert">${escape(problem)}</p>`}
         <form method="post">${['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state', 'resource'].map(k => `<input type="hidden" name="${k}" value="${escape(query[k])}">`).join('')}
         <label><input type="checkbox" name="order" checked> Find food, prepare orders and track them. You still pay yourself.</label>

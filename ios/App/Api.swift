@@ -173,7 +173,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
     func run(_ action: String, _ input: [String: Any] = [:]) async throws { let _: Done = try await call(action, input) }
 
     private func send<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
-        let base = Bundle.main.object(forInfoDictionaryKey: "FDKApiURL") as! String
+        let base = Bundle.main.object(forInfoDictionaryKey: "NearmadeApiURL") as! String
         var request = URLRequest(url: URL(string: base)!.appending(path: path))
         request.httpMethod = "POST"
         request.timeoutInterval = path.hasPrefix("api/draft_") || path == "api/read_bill" ? 100 : 20
@@ -182,7 +182,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await URLSession.shared.data(for: request) }
-        catch let error as URLError where error.code != .cancelled { throw ApiError(message: "Can't reach First Door Kitchen. Check your connection and try again.") }
+        catch let error as URLError where error.code != .cancelled { throw ApiError(message: "Can't reach Nearmade. Check your connection and try again.") }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             if (response as? HTTPURLResponse)?.statusCode == 401, path.hasPrefix("api/") { signOut() }
             throw ApiError(message: (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "Something went wrong. Try again.")
@@ -192,7 +192,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
 }
 
 private enum Keychain {
-    static let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "first-door-kitchen", kSecAttrAccount: "session"]
+    static let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "nearmade", kSecAttrAccount: "session"]
     static func read() -> String? {
         var item: CFTypeRef?
         SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &item)

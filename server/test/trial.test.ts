@@ -8,7 +8,7 @@ import { createApp } from '../src/app.ts'
 import { runChecks } from '../src/checks.ts'
 import { openDb } from '../src/db.ts'
 
-const admin = await openDb(), name = `fdk_test_${randomBytes(6).toString('hex')}`
+const admin = await openDb(), name = `nearmade_test_${randomBytes(6).toString('hex')}`
 await admin.run(`CREATE DATABASE ${name}`)
 const url = new URL(process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'); url.pathname = `/${name}`
 const db = await openDb(url.href)

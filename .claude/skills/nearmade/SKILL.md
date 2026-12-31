@@ -1,9 +1,9 @@
 ---
-name: first-door-kitchen
-description: How the First Door Kitchen app works - server, Android, iPhone, business rules, tests and releases. Use before changing, explaining, running or releasing anything in this repository.
+name: nearmade
+description: How the Nearmade app works - server, Android, iPhone, business rules, tests and releases. Use before changing, explaining, running or releasing anything in this repository.
 ---
 
-# First Door Kitchen
+# Nearmade
 
 ## Current state
 
@@ -17,7 +17,7 @@ gh release list -L 5; gh pr list; gh issue list
 
 ## How it fits together
 
-Every feature is one `action(name, scope, readOnly, description, input, run)` on the server. That one entry becomes the app API (`POST /api/<name>`), an MCP tool, an `fdk` command and an `/openapi.json` path. The scope is `order`, `kitchen`, `admin`, or none for public search. Assistants never get `admin`.
+Every feature is one `action(name, scope, readOnly, description, input, run)` on the server. That one entry becomes the app API (`POST /api/<name>`), an MCP tool, an `nearmade` command and an `/openapi.json` path. The scope is `order`, `kitchen`, `admin`, or none for public search. Assistants never get `admin`.
 
 | File in `server/src` | What it holds |
 |---|---|
@@ -32,7 +32,7 @@ Every feature is one `action(name, scope, readOnly, description, input, run)` on
 | `photo.ts` | Photo cleaning and storage |
 | `app.ts`, `main.ts` | Web server, and the jobs that run every minute |
 
-Android (`android/app/src/main/java/com/firstdoorkitchen`) and iPhone (`ios/App`) use the same split: buyer screens in `BuyerScreens.kt` and `Browse.swift`, seller screens in `SellerScreens.kt` and `Seller.swift`, data types in `Models.kt` and `Api.swift`, shared look in `Look.kt` and `Look.swift`.
+Android (`android/app/src/main/java/uk/co/nearmade`) and iPhone (`ios/App`) use the same split: buyer screens in `BuyerScreens.kt` and `Browse.swift`, seller screens in `SellerScreens.kt` and `Seller.swift`, data types in `Models.kt` and `Api.swift`, shared look in `Look.kt` and `Look.swift`.
 
 ## Business rules
 
@@ -69,7 +69,7 @@ Android (`android/app/src/main/java/com/firstdoorkitchen`) and iPhone (`ios/App`
 ```sh
 cd server && docker compose up -d --wait && npm run typecheck && npm test
 cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug
-cd ios && xcodegen && xcodebuild -project FirstDoorKitchen.xcodeproj -scheme FirstDoorKitchen -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test
+cd ios && xcodegen && xcodebuild -project Nearmade.xcodeproj -scheme Nearmade -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test
 ```
 
 Then open the changed screens. `npm run dev` starts a server with demo data, and `README.md` has the demo sign-ins. The Android app needs `adb reverse tcp:8420 tcp:8420`.

@@ -213,7 +213,7 @@ struct SellerOrderView: View {
         var sent = Date.distantPast
         do {
             for try await update in CLLocationUpdate.liveUpdates(.automotiveNavigation) {
-                if update.authorizationDenied { problem = "Turn on location for First Door in Settings so the buyer can follow the delivery."; return }
+                if update.authorizationDenied { problem = "Turn on location for Nearmade in Settings so the buyer can follow the delivery."; return }
                 guard let place = update.location, Date.now.timeIntervalSince(sent) > 8 else { continue }
                 sent = .now
                 // A missed update is harmless: the next one replaces it.

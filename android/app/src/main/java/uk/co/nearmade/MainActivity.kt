@@ -1,4 +1,4 @@
-package com.firstdoorkitchen
+package uk.co.nearmade
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { FirstDoorTheme { Main() } }
+        setContent { NearmadeTheme { Main() } }
     }
 }
 

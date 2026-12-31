@@ -548,7 +548,7 @@ action('review_order', 'order', false, 'Rate a completed order from 1 to 5.',
     return { reviewed: true }
   })
 
-action('report_kitchen', 'order', false, 'Report a food safety, allergen or conduct problem to First Door Kitchen staff.',
+action('report_kitchen', 'order', false, 'Report a food safety, allergen or conduct problem to Nearmade staff.',
   { kitchenId: id, kind: z.enum(['illness', 'allergy', 'other']).default('other').describe('illness = someone became ill, allergy = a reaction or wrong allergen answer'), reason: text(1000) }, (input, c) => atomically(c, async c => {
     const now = c.now().getTime()
     const k = await c.db.get(`SELECT * FROM kitchens WHERE id = ? ${hold}`, input.kitchenId)
@@ -589,7 +589,7 @@ action('save_kitchen', 'kitchen', false,
     openFrom: time, openTo: time, noticeHours: z.int().min(0).max(720),
     offersDelivery: z.boolean(), deliveryRadiusKm: z.number().min(0).max(30).default(0),
     deliveryFeePence: z.int().min(0).max(5000).default(0), minimumOrderPence: z.int().min(0).max(100000).default(0),
-    accepts: z.array(payWith).min(1).default(['online']).describe('How buyers can pay. Commission on card and cash orders is owed to First Door Kitchen.'),
+    accepts: z.array(payWith).min(1).default(['online']).describe('How buyers can pay. Commission on card and cash orders is owed to Nearmade.'),
     payInPersonUpToPence: z.int().min(0).max(100000).default(5000).describe('Larger orders must be paid online, so a no-show costs less'),
   },
   async ({ photo, ...input }, c) => {

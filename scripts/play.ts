@@ -1,7 +1,7 @@
 import { createSign } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
-const packageName = 'com.firstdoorkitchen.app'
+const packageName = 'uk.co.nearmade.app'
 type Release = { name?: string; versionCodes?: string[]; status: string; releaseNotes?: unknown }
 
 async function request(url: string, token: string, method = 'GET', body?: unknown) {

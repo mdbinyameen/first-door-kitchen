@@ -1,17 +1,17 @@
-# First Door Kitchen
+# Nearmade
 
 A UK marketplace for food cooked by registered home kitchens. Buyers order for pickup or delivery. Sellers set their menu, days and notice period.
 
 | Folder | What it is |
 |---|---|
-| `server/` | Rules, app API, payment page, MCP server and `fdk` command line. Node 26, Postgres |
+| `server/` | Rules, app API, payment page, MCP server and `nearmade` command line. Node 26, Postgres |
 | `ios/` | iPhone app: SwiftUI, Siri and Shortcuts actions |
 | `android/` | Android app: Jetpack Compose, AppFunctions for Gemini |
 | `scripts/` | Version numbers and Google Play uploads |
 
 Every feature is one `action(...)` in `server/src`. The API, MCP tools, command line and `openapi.json` come from that list.
 
-`CLAUDE.md` has the project rules, and `.claude/skills/first-door-kitchen` explains how the app works. Claude Code reads both when you open this folder on any device.
+`CLAUDE.md` has the project rules, and `.claude/skills/nearmade` explains how the app works. Claude Code reads both when you open this folder on any device.
 
 ## What it does
 
@@ -24,7 +24,7 @@ Every feature is one `action(...)` in `server/src`. The API, MCP tools, command 
 ```sh
 cd server && docker compose up -d --wait # Postgres and a photo store, also used by npm test
 npm ci && npm run dev                   # http://localhost:8420 with demo data
-cd ios && xcodegen && open FirstDoorKitchen.xcodeproj
+cd ios && xcodegen && open Nearmade.xcodeproj
 cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 ```
 
@@ -41,7 +41,7 @@ Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@examp
 
 Everything else waits for staff with the reason. Listings are checked again every week, and a rating below 3 pauses the kitchen. Sellers are reminded 30 and 7 days before documents expire. A report of illness or an allergic reaction pauses the kitchen at once if that person had an order there in the last 30 days.
 
-Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review`, `fdk get_kitchen_document` and `fdk review_kitchen`.
+Make an account staff with `node src/grant-admin.ts you@example.com`, then use `nearmade list_kitchens_for_review`, `nearmade get_kitchen_document` and `nearmade review_kitchen`.
 
 If someone forgets their password, first make sure the request is really from them. Then run `node src/reset-link.ts them@example.com` and send them the link. It works once, within 24 hours, and signs them out everywhere.
 
@@ -69,15 +69,15 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 | Setting | Value |
 |---|---|
 | `DATABASE_URL` | Managed Postgres in the UK |
-| `FDK_BASE_URL` | Your own web address, so the host can change without an app update |
+| `NEARMADE_BASE_URL` | Your own web address, so the host can change without an app update |
 | `PHOTO_BUCKET_URL`, `PHOTO_REGION`, `PHOTO_KEY_ID`, `PHOTO_SECRET` | An S3-style bucket for photos |
 | `PHOTOS_URL` | Optional: the CDN address in front of that bucket. The bucket must then allow public reads |
 
 ### Private trial
 
-Set `FDK_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `FDK_DEMO`: the server refuses to start with either.
+Set `NEARMADE_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `NEARMADE_DEMO`: the server refuses to start with either.
 
-Build an Android app for that server with `./gradlew assembleDebug -PfdkApiUrl=https://<your address>`. Delete the server, database and photos when the trial ends. Never turn a trial database into the real one, because its kitchens were not checked.
+Build an Android app for that server with `./gradlew assembleDebug -PnearmadeApiUrl=https://<your address>`. Delete the server, database and photos when the trial ends. Never turn a trial database into the real one, because its kitchens were not checked.
 
 ### Backups
 
@@ -118,19 +118,19 @@ Until Play is connected, step 4 attaches a debug APK to the release and skips Pl
 
 ### Connect Google Play once
 
-1. Create a Play Console app with the package name `com.firstdoorkitchen.app`.
+1. Create a Play Console app with the package name `uk.co.nearmade.app`.
 2. Make an upload key and keep a backup outside this repository:
    `keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000`
 3. In Google Cloud, enable the Google Play Android Developer API and create a service account with a JSON key. In Play Console, invite that account and allow it to manage releases for this app.
 4. Add the settings below. `gh secret set` asks for each value, so it stays out of your shell history.
 
 ```sh
-base64 -i upload.jks | gh secret set FDK_KEYSTORE_BASE64
-gh secret set FDK_KEYSTORE_PASSWORD
-gh secret set FDK_KEY_PASSWORD
-gh secret set FDK_KEY_ALIAS --body upload
+base64 -i upload.jks | gh secret set NEARMADE_KEYSTORE_BASE64
+gh secret set NEARMADE_KEYSTORE_PASSWORD
+gh secret set NEARMADE_KEY_PASSWORD
+gh secret set NEARMADE_KEY_ALIAS --body upload
 gh secret set PLAY_SERVICE_ACCOUNT_JSON < service-account.json
-gh variable set FDK_API_URL --body https://your-server
+gh variable set NEARMADE_API_URL --body https://your-server
 ```
 
 5. Google needs the first bundle uploaded by hand. Download the `.aab` from the GitHub release and upload it to internal testing.

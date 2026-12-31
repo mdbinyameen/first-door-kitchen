@@ -68,7 +68,7 @@ export function stripePayments(key: string, webhookSecrets: string[], options: S
     async commissionPage(o: { customer: string; kitchenId: string; pence: number; returnUrl: string }) {
       const session = await stripe.checkout.sessions.create({
         mode: 'payment', allowed_payment_method_types: ['card'], customer: o.customer,
-        line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: o.pence, product_data: { name: 'First Door Kitchen commission' } } }],
+        line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: o.pence, product_data: { name: 'Nearmade commission' } } }],
         payment_intent_data: { metadata: { commissionFrom: o.kitchenId } }, success_url: o.returnUrl, cancel_url: o.returnUrl,
       })
       return session.url!
@@ -78,7 +78,7 @@ export function stripePayments(key: string, webhookSecrets: string[], options: S
       try {
         const payment = await stripe.paymentIntents.create({
           amount: o.pence, currency: 'gbp', customer: o.customer, payment_method: o.cardId, allowed_payment_method_types: ['card'],
-          off_session: true, confirm: true, description: 'First Door Kitchen commission', metadata: { commissionFrom: o.kitchenId },
+          off_session: true, confirm: true, description: 'Nearmade commission', metadata: { commissionFrom: o.kitchenId },
         }, { idempotencyKey: o.key })
         if (payment.status !== 'succeeded') throw new CardDeclined(payment.status)
         return payment.id

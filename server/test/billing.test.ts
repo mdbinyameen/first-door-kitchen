@@ -14,7 +14,7 @@ import { CardDeclined, stripePayments, type PaymentEvent, type Payments } from '
 const day = 86400_000
 let clock = new Date('2027-01-04T10:00:00Z')
 const admin = await openDb()
-const name = `fdk_billing_${process.pid}`
+const name = `nearmade_billing_${process.pid}`
 await admin.run(`CREATE DATABASE ${name}`)
 const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://fdk:fdk@localhost:5433/fdk'); testUrl.pathname = `/${name}`
 const db = await openDb(testUrl.href)

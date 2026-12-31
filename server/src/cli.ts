@@ -9,12 +9,12 @@ import './checks.ts'
 import './money.ts'
 import './pantry.ts'
 
-const server = (process.env.FDK_URL ?? 'http://localhost:8420').replace(/\/$/, '')
-const tokenFile = join(homedir(), '.config', 'first-door-kitchen', 'token.json')
+const server = (process.env.NEARMADE_URL ?? 'http://localhost:8420').replace(/\/$/, '')
+const tokenFile = join(homedir(), '.config', 'nearmade', 'token.json')
 const [command, ...rest] = process.argv.slice(2)
 
 function savedToken() {
-  if (process.env.FDK_TOKEN) return process.env.FDK_TOKEN
+  if (process.env.NEARMADE_TOKEN) return process.env.NEARMADE_TOKEN
   // A token is only sent to the server that issued it.
   try { const saved = JSON.parse(readFileSync(tokenFile, 'utf8')); return saved.server === server ? saved.token as string : undefined } catch { return undefined }
 }
@@ -31,16 +31,16 @@ async function call(path: string, body: unknown) {
 
 try {
   if (!command || command === 'help') {
-    console.log(`fdk <action> [JSON]     for example: fdk search_kitchens '{"postcode":"E17 7JN"}'
-fdk sign-in             or: fdk sign-up. Set FDK_EMAIL, FDK_PASSWORD and FDK_NAME to skip the questions.
-fdk schema <action>     show the JSON an action takes
-Server: ${server} (change with FDK_URL)\n`)
+    console.log(`nearmade <action> [JSON]     for example: nearmade search_kitchens '{"postcode":"E17 7JN"}'
+nearmade sign-in             or: nearmade sign-up. Set NEARMADE_EMAIL, NEARMADE_PASSWORD and NEARMADE_NAME to skip the questions.
+nearmade schema <action>     show the JSON an action takes
+Server: ${server} (change with NEARMADE_URL)\n`)
     for (const a of actions) console.log(`${a.name.padEnd(28)}${a.description.split('. ')[0]}`)
   } else if (command === 'sign-in' || command === 'sign-up') {
     const ask = createInterface({ input: process.stdin, output: process.stdout })
     const answer = async (name: string, label: string) => process.env[name] ?? await ask.question(`${label}: `)
-    const body = { email: await answer('FDK_EMAIL', 'Email'), password: await answer('FDK_PASSWORD', 'Password (shown as you type)'),
-      ...(command === 'sign-up' && { name: await answer('FDK_NAME', 'Name') }) }
+    const body = { email: await answer('NEARMADE_EMAIL', 'Email'), password: await answer('NEARMADE_PASSWORD', 'Password (shown as you type)'),
+      ...(command === 'sign-up' && { name: await answer('NEARMADE_NAME', 'Name') }) }
     ask.close()
     const { token } = await call(`/auth/${command}`, body)
     mkdirSync(dirname(tokenFile), { recursive: true })
