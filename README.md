@@ -9,7 +9,15 @@ A UK marketplace for food cooked by registered home kitchens. Buyers order for p
 | `android/` | Android app: Jetpack Compose, AppFunctions for Gemini |
 | `scripts/` | Version numbers and Google Play uploads |
 
-Every feature is one entry in `server/src/actions.ts`. The API, MCP tools, command line and `openapi.json` come from that list.
+Every feature is one `action(...)` in `server/src`. The API, MCP tools, command line and `openapi.json` come from that list.
+
+`CLAUDE.md` has the project rules, and `.claude/skills/first-door-kitchen` explains how the app works. Claude Code reads both when you open this folder on any device.
+
+## What it does
+
+- **Buyers:** search nearby by food, diet and allergen, order ahead or collect food that is ready now, pay online, by card or in cash, follow a delivery, save favourites, order again, review and report.
+- **Sellers:** menu with photos and allergens, orders with an answer deadline, a Busy button, surprise bags, messages to followers, stock, recipes, party estimates, bills and monthly profit.
+- **Staff:** only the sellers that automatic checks could not clear, plus reports.
 
 ## Run it
 
