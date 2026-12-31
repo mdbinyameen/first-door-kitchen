@@ -1,17 +1,25 @@
 package com.firstdoorkitchen
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,14 +37,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable fun FirstDoorTheme(content: @Composable () -> Unit) = MaterialTheme(
@@ -71,13 +88,52 @@ import kotlinx.coroutines.launch
 )
 
 @Composable fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically,
+    LocalHapticFeedback.current.let { touch ->
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch) { touch.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff); onChange(it) }
+    }, verticalAlignment = Alignment.CenterVertically,
 ) { Text(label, Modifier.weight(1f).padding(end = 12.dp)); Switch(on, null) }
 
 @Composable fun Counter(label: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Text(label, Modifier.weight(1f))
-    TextButton({ onChange((value - step).coerceIn(range)) }, enabled = value > range.first) { Text("Less") }
-    TextButton({ onChange((value + step).coerceIn(range)) }, enabled = value < range.last) { Text("More") }
+    Sign(R.drawable.ic_remove, "Less", value > range.first) { onChange((value - step).coerceIn(range)) }
+    Sign(R.drawable.ic_add, "More", value < range.last) { onChange((value + step).coerceIn(range)) }
+}
+
+/** Minus, how many, plus. */
+@Composable fun Amount(name: String, count: Int, most: Int, onChange: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Sign(if (count == 1) R.drawable.ic_delete else R.drawable.ic_remove, if (count == 1) "Remove $name" else "One less $name", true) { onChange(count - 1) }
+    Text("$count", Modifier.widthIn(min = 44.dp).semantics { contentDescription = "$count in basket"; liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
+    Sign(R.drawable.ic_add, "One more $name", count < most) { onChange(count + 1) }
+}
+
+@Composable private fun Sign(@DrawableRes sign: Int, meaning: String, enabled: Boolean, onClick: () -> Unit) =
+    LocalHapticFeedback.current.let { touch ->
+        FilledTonalIconButton({ touch.performHapticFeedback(HapticFeedbackType.SegmentTick); onClick() }, Modifier.size(48.dp), enabled) { Icon(painterResource(sign), meaning) }
+    }
+
+/** A picture and a few words. Screen readers hear [meaning]. */
+@Composable fun Fact(@DrawableRes icon: Int, text: String, meaning: String = text) = Row(
+    Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 7.dp).clearAndSetSemantics { contentDescription = meaning },
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+) { Icon(painterResource(icon), null, Modifier.size(18.dp)); Text(text, style = MaterialTheme.typography.labelLarge) }
+
+@Composable fun KitchenFacts(k: Kitchen, all: Boolean) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    k.rating?.let { Fact(R.drawable.ic_star, "${String.format(Locale.UK, "%.1f", it)} (${k.reviewCount})", "Rated ${String.format(Locale.UK, "%.1f", it)} from ${k.reviewCount} reviews") }
+    k.distanceKm?.let { Fact(R.drawable.ic_location_on, "$it km", "$it km away") }
+    if (!k.offersDelivery || all) Fact(R.drawable.ic_shopping_bag, "Pickup", "Pickup around ${k.area}")
+    if (k.offersDelivery) Fact(R.drawable.ic_two_wheeler, if (k.deliveryFeePence == 0) "Free" else pounds(k.deliveryFeePence), "Delivery for ${pounds(k.deliveryFeePence)}")
+    if (all) {
+        Fact(R.drawable.ic_calendar_month, k.days, "Open ${k.days}")
+        Fact(R.drawable.ic_schedule, "${k.openFrom} to ${k.openTo}")
+        Fact(R.drawable.ic_timer, "${k.noticeHours} h ahead", "Order ${k.noticeHours} hours ahead")
+        if ("cash" in k.accepts) Fact(R.drawable.ic_payments, "Cash", "Takes cash")
+        if ("card" in k.accepts) Fact(R.drawable.ic_credit_card, "Card", "Takes card in person")
+    }
+}
+
+/** Allergens always keep their words: a picture alone could be misread. */
+@Composable fun AllergenLine(answers: Map<String, String>, detail: String) = Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Icon(painterResource(R.drawable.ic_warning), null, Modifier.size(20.dp)); Text(allergenSummary(answers, detail), fontWeight = FontWeight.Medium)
 }
 
 @Composable fun Problem(message: String?, onClose: () -> Unit) {
@@ -87,11 +143,12 @@ import kotlinx.coroutines.launch
 /** Runs [work] once per tap, shows progress, and explains a failure. */
 @Composable fun Act(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, quiet: Boolean = false, work: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
+    val touch = LocalHapticFeedback.current
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val press: () -> Unit = {
         busy = true
-        scope.launch { try { work() } catch (e: ApiException) { problem = e.message } finally { busy = false } }
+        scope.launch { try { work(); touch.performHapticFeedback(HapticFeedbackType.Confirm) } catch (e: ApiException) { touch.performHapticFeedback(HapticFeedbackType.Reject); problem = e.message } finally { busy = false } }
     }
     val content: @Composable () -> Unit = { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(label) }
     val sized = modifier.fillMaxWidth().heightIn(min = 48.dp)

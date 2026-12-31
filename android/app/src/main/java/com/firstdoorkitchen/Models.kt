@@ -72,6 +72,8 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val freeOrdersLeft: Int = 0, val owedPence: Int = 0, val owedLimitPence: Int = Int.MAX_VALUE,
     val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null, val smallPhotoUrl: String? = null,
 ) {
+    /** A kitchen without its own picture shows its food instead. */
+    val bannerUrl: String? get() = photoUrl ?: dishes.firstNotNullOfOrNull { it.photoUrl }
     val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
     val practical: String get() = listOfNotNull(
         distanceKm?.let { "$it km" }, if (offersDelivery) "Pickup or delivery" else "Pickup only",

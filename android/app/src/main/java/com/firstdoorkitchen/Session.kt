@@ -29,11 +29,16 @@ object Session {
     val json = Json { ignoreUnknownKeys = true }
     val token = MutableStateFlow<String?>(null)
 
-    fun start(context: Context) { app = context; token.value = prefs.getString("token", null) }
+    fun start(context: Context) { app = context; token.value = prefs.getString("token", null); Basket.start() }
 
     var postcode: String
         get() = prefs.getString("postcode", "")!!
         set(value) = prefs.edit { putString("postcode", value) }
+
+    /** A basket saved by an older version of the app may not be readable, and is then dropped. */
+    var basket: Basket?
+        get() = prefs.getString("basket", null)?.let { runCatching { json.decodeFromString<Basket>(it) }.getOrNull() }
+        set(value) = prefs.edit { putString("basket", value?.let { json.encodeToString(it) }) }
 
     suspend fun signIn(email: String, password: String, name: String?) {
         val fields = listOfNotNull("email" to email, "password" to password, name?.let { "name" to it }).toTypedArray()

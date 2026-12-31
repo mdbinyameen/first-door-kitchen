@@ -6,10 +6,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -23,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,6 +51,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object Selling
 @Serializable data object Account
 @Serializable data class KitchenPage(val id: String)
+@Serializable data object BasketPage
 @Serializable data class OrderPage(val id: String)
 @Serializable data class SellerOrderPage(val id: String)
 
@@ -60,19 +66,29 @@ class MainActivity : ComponentActivity() {
 @Composable private fun Main() {
     val nav = rememberNavController()
     val here by nav.currentBackStackEntryAsState()
+    val shopping = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(KitchenPage::class) } == true
     Scaffold(bottomBar = {
+        Column {
+        Basket.current?.takeIf { shopping }?.let { basket ->
+            Button({ nav.navigate(BasketPage) }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 52.dp)) {
+                Icon(painterResource(R.drawable.ic_shopping_basket), null)
+                Text("View basket (${basket.size})", Modifier.weight(1f).padding(horizontal = 12.dp)); Text(pounds(basket.subtotalPence))
+            }
+        }
         NavigationBar {
-            listOf(Triple(Nearby, "Nearby", "🍽️"), Triple(Orders, "Orders", "🛍️"), Triple(Selling, "My kitchen", "🧑‍🍳"), Triple(Account, "Account", "👤")).forEach { (route, label, icon) ->
+            listOf(Triple(Nearby, "Nearby", R.drawable.ic_restaurant), Triple(Orders, "Orders", R.drawable.ic_receipt_long), Triple(Selling, "My kitchen", R.drawable.ic_skillet), Triple(Account, "Account", R.drawable.ic_person)).forEach { (route, label, icon) ->
                 val selected = here?.destination?.hasRoute(route::class) == true
                 NavigationBarItem(selected, {
                     nav.navigate(route) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true; restoreState = true }
-                }, icon = { Text(icon, Modifier.clearAndSetSemantics {}) }, label = { Text(label) })
+                }, icon = { Icon(painterResource(icon), null) }, label = { Text(label) })
             }
+        }
         }
     }) { space ->
         NavHost(nav, Nearby, Modifier.padding(space).imePadding()) {
             composable<Nearby> { BrowseScreen { nav.navigate(KitchenPage(it)) } }
-            composable<KitchenPage> { entry -> KitchenScreen(entry.toRoute<KitchenPage>().id) { nav.navigate(OrderPage(it)) } }
+            composable<KitchenPage> { entry -> KitchenScreen(entry.toRoute<KitchenPage>().id) }
+            composable<BasketPage> { BasketScreen({ nav.popBackStack() }) { nav.navigate(OrderPage(it)) { popUpTo<BasketPage> { inclusive = true } } } }
             composable<Orders> { SignedIn("See your orders") { OrdersScreen { nav.navigate(OrderPage(it)) } } }
             composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) }
             composable<Selling> { SignedIn("Sell from your kitchen") { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }

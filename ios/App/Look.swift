@@ -39,15 +39,18 @@ struct ActionButton: View {
     @Binding var problem: String?
     let work: () async throws -> Void
     @State private var busy = false
+    @State private var done = 0
+    @State private var failed = 0
 
     var body: some View {
         Button(role: role) {
             busy = true
             Task {
-                do { try await work() } catch is CancellationError {} catch { problem = error.localizedDescription }
+                do { try await work(); done += 1 } catch is CancellationError {} catch { failed += 1; problem = error.localizedDescription }
                 busy = false
             }
         } label: { if busy { ProgressView().frame(maxWidth: .infinity) } else { Text(title).frame(maxWidth: .infinity) } }
+        .sensoryFeedback(.success, trigger: done).sensoryFeedback(.error, trigger: failed)
         .disabled(busy)
     }
 }

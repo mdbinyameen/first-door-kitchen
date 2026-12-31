@@ -66,7 +66,7 @@ const payWith = z.enum(Object.keys(paymentNames) as PayWith[])
 /** Our share of the food price. The delivery fee is the seller's. */
 const commissionRate = 0.1
 /** At this much owed commission, a kitchen can only take online payments. */
-const owedLimitPence = 2000
+const owedLimitPence = 5000
 /** What a buyer can use now. */
 const accepted = (k: Row) => (JSON.parse(k.accepts) as PayWith[]).filter(way => way === 'online' || k.owedPence < owedLimitPence)
 const pounds = (pence: number) => `£${(pence / 100).toFixed(2)}`
