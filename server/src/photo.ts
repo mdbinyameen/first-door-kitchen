@@ -3,18 +3,35 @@ import { AwsClient } from 'aws4fetch'
 import sharp from 'sharp'
 import { ActionError } from './actions.ts'
 
-// Any S3-style store. The defaults are the local one in compose.yaml.
+// Any S3-style store, or Azure Blob. The defaults are the local one in compose.yaml.
 const bucket = (process.env.PHOTO_BUCKET_URL ?? 'http://localhost:7070/photos').replace(/\/$/, '')
 const s3 = new AwsClient({
   accessKeyId: process.env.PHOTO_KEY_ID ?? 'fdk', secretAccessKey: process.env.PHOTO_SECRET ?? 'fdk-local',
   region: process.env.PHOTO_REGION ?? 'us-east-1', service: 's3', retries: 2,
 })
-async function store(method: 'PUT' | 'GET' | 'DELETE', name: string, body?: Buffer) {
-  const response = await s3.fetch(`${bucket}/${name}`, {
-    method, body: body && new Uint8Array(body), signal: AbortSignal.timeout(15_000),
-    // A deleted photo can stay in a CDN for up to a day.
-    ...(body && { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } }),
+// On Azure App Service the bucket is a Blob container, and the app signs in as itself, so there is no storage key to leak.
+const azure = Boolean(process.env.IDENTITY_ENDPOINT && !process.env.PHOTO_KEY_ID)
+let token = { value: '', until: 0 }
+async function azureToken() {
+  if (Date.now() < token.until) return token.value
+  const response = await fetch(`${process.env.IDENTITY_ENDPOINT}?api-version=2019-08-01&resource=https%3A%2F%2Fstorage.azure.com`, {
+    headers: { 'x-identity-header': process.env.IDENTITY_HEADER ?? '' }, signal: AbortSignal.timeout(15_000),
   })
+  if (!response.ok) throw new Error(`Photo store: sign-in failed with ${response.status}`)
+  const { access_token, expires_on } = await response.json() as { access_token: string; expires_on: string }
+  token = { value: access_token, until: Number(expires_on) * 1000 - 300_000 }
+  return token.value
+}
+async function store(method: 'PUT' | 'GET' | 'DELETE', name: string, body?: Buffer) {
+  // A deleted photo can stay in a CDN for up to a day.
+  const cache = 'public, max-age=86400'
+  const request = { method, body: body && new Uint8Array(body), signal: AbortSignal.timeout(15_000) }
+  const response = azure
+    ? await fetch(`${bucket}/${name}`, { ...request, headers: {
+      authorization: `Bearer ${await azureToken()}`, 'x-ms-version': '2023-11-03',
+      ...(body && { 'x-ms-blob-type': 'BlockBlob', 'content-type': 'image/jpeg', 'x-ms-blob-cache-control': cache }),
+    } })
+    : await s3.fetch(`${bucket}/${name}`, { ...request, ...(body && { headers: { 'content-type': 'image/jpeg', 'cache-control': cache } }) })
   if (!response.ok && response.status !== 404) throw new Error(`Photo store: ${method} failed with ${response.status}`)
   return response
 }
