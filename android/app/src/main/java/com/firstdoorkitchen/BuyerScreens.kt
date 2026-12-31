@@ -96,6 +96,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var ready by rememberSaveable { mutableStateOf(false) }
     var delivers by rememberSaveable { mutableStateOf(false) }
     var avoid by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
@@ -103,14 +104,14 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
     var nextOffset by remember { mutableStateOf<Int?>(null) }
     suspend fun load(offset: Int) {
-        fun filters() = arrayOf("postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
+        fun filters() = arrayOf("postcode" to postcode, "query" to query, "deliveryOnly" to delivers, "readyNow" to ready, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
         val asked = filters()
         val found = Session.call<KitchenList>("search_kitchens", *asked, "offset" to offset)
         if (!asked.contentEquals(filters())) return // the filters changed while this loaded
         kitchens = if (offset == 0) found.kitchens else (kitchens.orEmpty() + found.kitchens).distinctBy { it.id }
         nextOffset = found.nextOffset
     }
-    Refresh(postcode, query, delivers, avoid, type, diets) {
+    Refresh(postcode, query, delivers, ready, avoid, type, diets) {
         delay(300)
         load(0)
     }
@@ -119,6 +120,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Row(verticalAlignment = Alignment.CenterVertically) { Title("Near $postcode", Modifier.weight(1f)); TextButton({ Session.postcode = ""; postcode = "" }) { Text("Change") } }
             Field("Dish, cuisine or kitchen", query) { query = it }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(ready, { ready = !ready }, { Text("🛍️ Ready now") })
                 foodTypes.forEach { (key, emoji, label) -> FilterChip(type == key, { type = if (type == key) null else key }, { Text("$emoji $label") }) }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,6 +131,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         }
         val found = kitchens
         if (found == null) item { Waiting() }
+        else if (found.isEmpty() && ready) item { Heading("Nothing is ready right now"); Quiet("Follow a kitchen with its bell to hear when it has food to collect today.") }
         else if (found.isEmpty()) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or a nearby postcode.") }
         else items(found.size, { found[it].id }) { index ->
             val k = found[index]
@@ -136,6 +139,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(180.dp), k.dishes.firstOrNull()?.category)
                 Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(k.dishes.take(3).joinToString { it.name }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                k.dishes.firstOrNull { it.bag != null }?.let { Text("🛍️ ${it.name}, ${pounds(it.pricePence)}. Collect ${it.bag!!.times}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
                 KitchenFacts(k, all = false)
             }
         }
@@ -161,9 +165,9 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val basket = Basket.current?.takeIf { it.kitchen.id == id }
     fun put(dishId: String, count: Int) { Basket.current = (basket ?: Basket(k, emptyMap())).with(dishId, count) }
     replacing?.let { dishId ->
-        AlertDialog({ replacing = null }, { TextButton({ put(dishId, 1); replacing = null }) { Text("Start new basket") } },
+        AlertDialog({ replacing = null }, { TextButton({ Basket.current = Basket(k, mapOf(dishId to 1)); replacing = null }) { Text("Start new basket") } },
             dismissButton = { TextButton({ replacing = null }) { Text("Keep basket") } },
-            title = { Text("Start a new basket?") }, text = { Text("Your basket has food from ${Basket.current?.kitchen?.name}. Each order goes to one kitchen.") })
+            title = { Text("Start a new basket?") }, text = { Text(if (basket != null) "Food that is ready now needs its own order." else "Your basket has food from ${Basket.current?.kitchen?.name}. Each order goes to one kitchen.") })
     }
     Page {
         item {
@@ -190,6 +194,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                         Text(dish.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(pounds(dish.pricePence), fontWeight = FontWeight.Medium)
+                        dish.bag?.let { Quiet("Usually ${pounds(it.usualPence)}"); Text("🛍️ Collect today, ${it.times}. ${it.left} left", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
                         if (dish.diets.isNotEmpty()) Text(dish.dietText, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                         Quiet(dish.description)
                     }
@@ -200,8 +205,9 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ details = !details }) { Icon(painterResource(R.drawable.ic_info), if (details) "Hide ingredients" else "Show ingredients") }
                     Spacer(Modifier.weight(1f))
-                    if (count > 0) Amount(dish.name, count, dish.portionsPerDay) { put(dish.id, it) }
-                    else Button({ if (Basket.current != null && basket == null) replacing = dish.id else { touch.performHapticFeedback(HapticFeedbackType.Confirm); put(dish.id, 1) } }) {
+                    if (count > 0) Amount(dish.name, count, dish.most) { put(dish.id, it) }
+                    else if (dish.most == 0) Text("Sold out")
+                    else Button({ if (Basket.current?.takes(dish, id) == false) replacing = dish.id else { touch.performHapticFeedback(HapticFeedbackType.Confirm); put(dish.id, 1) } }) {
                         Icon(painterResource(R.drawable.ic_shopping_basket), null, Modifier.size(20.dp)); Text("Add to basket", Modifier.padding(start = 8.dp))
                     }
                 }
@@ -245,7 +251,8 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var note by rememberSaveable { mutableStateOf("") }
     var chosenWay by rememberSaveable { mutableStateOf("online") }
     val total = basket.subtotalPence + if (delivery) k.deliveryFeePence else 0
-    val short = k.minimumOrderPence - basket.subtotalPence
+    val collect = basket.collect
+    val short = if (collect != null) 0 else k.minimumOrderPence - basket.subtotalPence
     val ways = k.accepts.filter { it == "online" || total <= k.payInPersonUpToPence }
     val payWith = if (chosenWay in ways) chosenWay else ways.firstOrNull()
     Page {
@@ -258,13 +265,15 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         FoodPicture(dish.smallPhotoUrl, Modifier.size(72.dp), dish.category)
                         Column(Modifier.weight(1f)) { Text(dish.name, fontWeight = FontWeight.SemiBold); Text(pounds(dish.pricePence * count)) }
-                        Amount(dish.name, count, dish.portionsPerDay) { Basket.current = basket.with(dish.id, it) }
+                        Amount(dish.name, count, dish.most) { Basket.current = basket.with(dish.id, it) }
                     }
                     AllergenLine(dish.allergens, dish.allergenDetail)
                 }
                 HorizontalDivider()
             }
             if (short > 0) Text("The minimum order here is ${pounds(k.minimumOrderPence)}. Add ${pounds(short)} more.", Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.Medium)
+            if (collect != null) { Heading("When"); Text("Collect today, ${collect.times}", fontWeight = FontWeight.Bold); Quiet("This food is already made and can't be changed or cancelled. Check its allergens before you order. Home kitchens carry a cross-contamination risk.") }
+            else {
             if (k.offersDelivery) Toggle("Deliver to me for ${pounds(k.deliveryFeePence)}", delivery) { delivery = it }
             if (delivery) { Field("Address", address) { address = it }; Field("Postcode", postcode) { postcode = it.uppercase() } }
             Heading("When")
@@ -275,6 +284,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Field("Any allergies?", allergy, lines = 2) { allergy = it }
             Quiet("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.")
             Field("Note", note, lines = 2) { note = it }
+            }
             Heading("Pay")
             Column(Modifier.selectableGroup()) {
                 ways.forEach { way ->
@@ -287,12 +297,12 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             if (payWith == null) Text("This kitchen can't take this order right now.")
             if (token == null) Button({ signingIn = true }, Modifier.fillMaxWidth(), enabled = short <= 0) { Text("Sign in to order") }
             else Act(if (payWith == "online") "Continue to payment" else "Continue", enabled = payWith != null && short <= 0) {
-                val at = try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())) } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
+                val at = collect?.until ?: try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())).atZone(ukTime).toInstant().toString() } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
                 val order = Session.call<Order>(
                     "place_order", "kitchenId" to k.id, "items" to basket.counts.map { (dishId, count) -> mapOf("dishId" to dishId, "quantity" to count) },
-                    "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at.atZone(ukTime).toInstant(),
+                    "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at,
                     "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
-                    "allergyNote" to allergy.ifBlank { null }, "note" to note.ifBlank { null },
+                    "allergyNote" to allergy.ifBlank { null }.takeIf { collect == null }, "note" to note.ifBlank { null },
                 )
                 Basket.current = null; context.pay(order); onOrdered(order.id)
             }
@@ -316,7 +326,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             val order = list[it]
             Row(Modifier.fillMaxWidth().clickable { onOrder(order.id) }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 FoodPicture(order.kitchenPhotoUrl, Modifier.size(60.dp))
-                Column { Text(order.kitchenName, fontWeight = FontWeight.SemiBold); Text(order.statusText); Quiet(shortTime(order.dueAt)) }
+                Column { Text(order.kitchenName, fontWeight = FontWeight.SemiBold); Text(order.statusText); Quiet(order.time) }
             }
         }
     }
@@ -334,7 +344,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         item {
             Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 FoodPicture(o.kitchenPhotoUrl, Modifier.size(96.dp))
-                Column { Title(o.statusText); Text(o.kitchenName); Text(shortTime(o.dueAt)); o.answerBy?.let { Quiet("Answer due by ${shortTime(it)}. No answer cancels the order${if (o.payment == "paid") " and refunds you" else ""}.") } }
+                Column { Title(o.statusText); Text(o.kitchenName); Text(o.time); o.answerBy?.let { Quiet("Answer due by ${shortTime(it)}. No answer cancels the order${if (o.payment == "paid") " and refunds you" else ""}.") } }
             }
             if (o.progress > 0) LinearProgressIndicator({ o.progress }, Modifier.fillMaxWidth().padding(vertical = 16.dp).clearAndSetSemantics {})
             o.reason?.let { Text("From the kitchen: $it") }

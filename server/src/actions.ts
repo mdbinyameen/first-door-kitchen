@@ -155,7 +155,17 @@ async function withPhoto<T>(photo: string | undefined, save: (photoId?: string) 
 const dishView = (c: Context) => (d: Row) => ({
   id: d.id, name: d.name, ...photoUrls(c, d.photoId), category: d.category as Category, diets: JSON.parse(d.diets) as string[], description: d.description, pricePence: d.pricePence, ingredients: d.ingredients,
   allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, portionsPerDay: d.portionsPerDay, active: !!d.active,
+  // Set only on food that is ready to collect today.
+  bag: d.bagUntil ? { from: new Date(d.bagFrom).toISOString(), until: new Date(d.bagUntil).toISOString(), usualPence: d.usualPence as number, left: Math.max(0, d.portionsPerDay - (d.sold ?? 0)) } : null,
 })
+/** SQL for a dish `d`: how many of a bag are taken, and whether the dish can be ordered. Regular dishes have no end time. */
+const bagSql = (c: Context) => {
+  const now = c.now().getTime()
+  const sold = `(SELECT COALESCE(SUM((i->>'quantity')::int), 0)::int FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items::jsonb) i
+    WHERE d.bagUntil IS NOT NULL AND o.kitchenId = d.kitchenId AND o.dueDay = '${londonTime(c.now()).day}' AND i->>'dishId' = d.id
+    AND o.status NOT IN ('rejected', 'cancelled') AND (o.status != 'awaiting_payment' OR o.payBy > ${now}))`
+  return { sold, ready: `(d.bagUntil > ${now} AND d.portionsPerDay > ${sold})`, open: `(d.bagUntil IS NULL OR d.bagUntil > ${now})` }
+}
 
 // A kitchen with what its card shows. The first value is the viewer's id, or null.
 const kitchenRows = `SELECT k.*, r.rating, r.reviewCount, EXISTS (SELECT 1 FROM follows WHERE userId = ? AND kitchenId = k.id) following
@@ -179,12 +189,15 @@ const orderRows = `SELECT o.*, k.name kitchenName, k.photoId kitchenPhotoId, k.a
   EXISTS (SELECT 1 FROM reviews WHERE orderId = o.id) reviewed
   FROM orders o JOIN kitchens k ON k.id = o.kitchenId JOIN users u ON u.id = o.buyerId`
 
+/** When ready-now food can first be collected. Null for food ordered ahead. */
+const collectFrom = (o: Row): string | null => JSON.parse(o.items)[0].collectFrom ?? null
+
 function orderView(c: Context, o: Row, viewer: 'buyer' | 'seller') {
   const underway = ['accepted', 'cooking', 'ready', 'out_for_delivery'].includes(o.status)
   return {
     id: o.id, kitchenId: o.kitchenId, kitchenName: o.kitchenName, kitchenPhotoUrl: photoUrls(c, o.kitchenPhotoId).smallPhotoUrl, status: o.status, payment: o.payment, payWith: o.payWith as PayWith,
     pin: viewer === 'buyer' && underway ? o.pin as string : null, commissionPence: viewer === 'seller' ? o.commissionPence as number | null : null,
-    fulfilment: o.fulfilment, dueAt: o.dueAt, items: JSON.parse(o.items),
+    fulfilment: o.fulfilment, dueAt: o.dueAt, collectFrom: collectFrom(o), items: JSON.parse(o.items),
     subtotalPence: o.subtotalPence, deliveryFeePence: o.deliveryFeePence, totalPence: o.totalPence,
     note: o.note, allergyNote: o.allergyNote, reason: o.reason,
     paymentUrl: viewer === 'buyer' && o.status === 'awaiting_payment' ? `${c.baseUrl}/pay/${o.payToken}` : null,
@@ -232,6 +245,7 @@ publicAction('search_kitchens',
     diets: z.array(z.enum(diets)).default([]).describe('Only dishes the seller labels with all of these'),
     radiusKm: z.number().positive().max(50).default(8),
     deliveryOnly: z.boolean().default(false),
+    readyNow: z.boolean().default(false).describe('Only food that can be collected today without ordering ahead, such as surprise bags'),
     avoidAllergens: z.array(z.enum(allergenNames)).default([]).describe('Hide dishes the seller marked as containing or possibly containing these'),
     offset: z.int().min(0).max(1000).default(0).describe(`Results come ${pageSize} at a time. Send nextOffset from the last answer to get more.`),
   },
@@ -248,7 +262,8 @@ publicAction('search_kitchens',
       FROM (SELECT id, name, cuisine, offersDelivery, deliveryRadiusKm, floor(lat * 100 + 0.5) / 100 aLat, floor(lng * 100 + 0.5) / 100 aLng, ?::float8 fromLat, ?::float8 fromLng
         FROM kitchens WHERE status = 'live' AND documentsExpire >= ? AND point(lng, lat) <@ box(point(?, ?), point(?, ?))) q`
     const nearValues = [from.lat, from.lng, londonTime(c.now()).day, from.lng - east, from.lat - north, from.lng + east, from.lat + north]
-    const matches = `d.active = 1 AND (?::text IS NULL OR d.category = ?) AND d.diets::jsonb @> ?::jsonb AND d.allergens::jsonb @> ?::jsonb
+    const bags = bagSql(c)
+    const matches = `d.active = 1 AND ${input.readyNow ? bags.ready : `(d.bagUntil IS NULL OR ${bags.ready})`} AND (?::text IS NULL OR d.category = ?) AND d.diets::jsonb @> ?::jsonb AND d.allergens::jsonb @> ?::jsonb
       AND NOT EXISTS (SELECT 1 FROM unnest(?::text[]) word
         WHERE strpos(lower(concat_ws(' ', n.name, n.cuisine, d.name, d.description, ?::jsonb ->> d.category, d.diets)), word) = 0)`
     const matchValues = [
@@ -264,7 +279,7 @@ publicAction('search_kitchens',
     const ids = found.slice(0, pageSize).map(k => k.id as string)
     const [kitchens, dishes] = await Promise.all([
       c.db.all(`${kitchenRows} WHERE k.id = ANY(?)`, viewer, ids),
-      c.db.all(`SELECT d.* FROM dishes d JOIN kitchens n ON n.id = d.kitchenId WHERE n.id = ANY(?) AND ${matches} ORDER BY d.seq`, ids, ...matchValues),
+      c.db.all(`SELECT d.*, ${bags.sold} sold FROM dishes d JOIN kitchens n ON n.id = d.kitchenId WHERE n.id = ANY(?) AND ${matches} ORDER BY d.seq`, ids, ...matchValues),
     ])
     return {
       kitchens: ids.flatMap(id => {
@@ -282,13 +297,13 @@ publicAction('get_kitchen', 'Get one kitchen with its full menu, allergens, open
     const k = await liveKitchen(c, input.kitchenId)
     return {
       ...kitchenView(c, k),
-      dishes: (await c.db.all('SELECT * FROM dishes WHERE kitchenId = ? AND active = 1 ORDER BY seq', k.id)).map(dishView(c)),
+      dishes: (await c.db.all(`SELECT d.*, ${bagSql(c).sold} sold FROM dishes d WHERE d.kitchenId = ? AND d.active = 1 AND ${bagSql(c).open} ORDER BY d.bagUntil IS NULL, d.seq`, k.id)).map(dishView(c)),
       reviews: await c.db.all('SELECT rating, comment FROM reviews WHERE kitchenId = ? ORDER BY seq DESC LIMIT 20', k.id),
     }
   })
 
 action('place_order', 'order', false,
-  'Reserve dishes for a date and time. Returns the order with a paymentUrl. The order only reaches the kitchen after the buyer opens paymentUrl and pays or confirms, so always give them that link. Confirm items, allergens, time and total with the buyer first. Orders not paid or confirmed lapse after 30 minutes.',
+  'Reserve dishes for a date and time. Returns the order with a paymentUrl. The order only reaches the kitchen after the buyer opens paymentUrl and pays or confirms, so always give them that link. Confirm items, allergens, time and total with the buyer first. Orders not paid or confirmed lapse after 30 minutes. A dish with a "bag" is ready today: order bags on their own, for pickup, without an allergyNote. They are collected between bag.from and bag.until, whatever dueAt says, and cannot be cancelled.',
   {
     kitchenId: id,
     items: z.array(z.strictObject({ dishId: id, quantity: z.int().min(1).max(100) })).min(1).max(30),
@@ -301,13 +316,22 @@ action('place_order', 'order', false,
   },
   async (input, c) => {
     const k = await liveKitchen(c, input.kitchenId)
-    const due = new Date(input.dueAt)
+    const ids = [...new Set(input.items.map(i => i.dishId))]
+    const bags = await c.db.all('SELECT bagFrom, bagUntil FROM dishes WHERE id = ANY(?) AND kitchenId = ? AND bagUntil IS NOT NULL', ids, k.id)
+    if (bags.length) {
+      if (bags.length < ids.length) throw new ActionError('Order food that is ready now on its own. Other dishes need a separate order.')
+      if (input.fulfilment !== 'pickup') throw new ActionError('Food that is ready now is for pickup only.')
+      if (input.allergyNote) throw new ActionError("This food is already made, so the cook can't change it for an allergy. Check its allergens, and don't order it if you are unsure.")
+    }
+    const collect = bags.length ? { from: Math.max(...bags.map(b => b.bagFrom)), until: Math.min(...bags.map(b => b.bagUntil)) } : null
+    if (collect && collect.until <= Math.max(c.now().getTime(), collect.from)) throw new ActionError('That food can no longer be collected.')
+    const due = collect ? new Date(collect.until) : new Date(input.dueAt)
     const local = londonTime(due)
-    if (due.getTime() < c.now().getTime() + k.noticeHours * 3600_000) {
+    if (!collect && due.getTime() < c.now().getTime() + k.noticeHours * 3600_000) {
       throw new ActionError(`${k.name} needs ${k.noticeHours} hours' notice.`)
     }
     if (due.getTime() > c.now().getTime() + 90 * 86400_000) throw new ActionError('Orders open 90 days ahead.')
-    if (!JSON.parse(k.openDays).includes(local.weekday) || local.time < k.openFrom || local.time > k.openTo) {
+    if (!collect && (!JSON.parse(k.openDays).includes(local.weekday) || local.time < k.openFrom || local.time > k.openTo)) {
       throw new ActionError(`${k.name} is not open then. See openDays, openFrom and openTo (UK time).`)
     }
     let address: string | null = null
@@ -321,24 +345,24 @@ action('place_order', 'order', false,
     return atomically(c, async c => {
       // One order at a time for each kitchen, so the last portion cannot be sold twice.
       const k = await liveKitchen(c, input.kitchenId, hold)
-      if (k.pausedUntil > c.now().getTime()) throw new ActionError(`${k.name} is busy and takes no more new orders today. Try again tomorrow.`)
+      if (!collect && k.pausedUntil > c.now().getTime()) throw new ActionError(`${k.name} is busy and takes no more new orders today. Try again tomorrow.`)
       const wanted = new Map<string, number>()
       for (const item of input.items) wanted.set(item.dishId, (wanted.get(item.dishId) ?? 0) + item.quantity)
       const reserved = (await c.db.all(
         `SELECT items FROM orders WHERE kitchenId = ? AND dueDay = ? AND status NOT IN ('rejected', 'cancelled')
          AND (status != 'awaiting_payment' OR payBy > ?)`, k.id, local.day, c.now().getTime(),
       )).flatMap(o => JSON.parse(o.items) as Row[])
-      const menu = await c.db.all('SELECT * FROM dishes WHERE id = ANY(?) AND kitchenId = ? AND active = 1', [...wanted.keys()], k.id)
+      const menu = await c.db.all(`SELECT d.* FROM dishes d WHERE d.id = ANY(?) AND d.kitchenId = ? AND d.active = 1 AND ${bagSql(c).open}`, [...wanted.keys()], k.id)
       const items = [...wanted].map(([dishId, quantity]) => {
         const d = menu.find(d => d.id === dishId)
         if (!d) throw new ActionError('A dish is no longer on the menu.')
         const left = d.portionsPerDay - reserved.filter(r => r.dishId === dishId).reduce((sum, r) => sum + r.quantity, 0)
-        if (quantity > left) throw new ActionError(`Only ${Math.max(0, left)} portions of ${d.name} left for that day.`)
+        if (quantity > left) throw new ActionError(collect ? `Only ${Math.max(0, left)} × ${d.name} left.` : `Only ${Math.max(0, left)} portions of ${d.name} left for that day.`)
         // Copied, so later menu edits never change what this buyer was shown.
-        return { dishId, name: d.name, quantity, pricePence: d.pricePence, ingredients: d.ingredients, allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, diets: JSON.parse(d.diets) }
+        return { dishId, name: d.name, quantity, pricePence: d.pricePence, ingredients: d.ingredients, allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, diets: JSON.parse(d.diets), ...(collect && { collectFrom: new Date(collect.from).toISOString() }) }
       })
       const subtotalPence = items.reduce((sum, i) => sum + i.pricePence * i.quantity, 0)
-      if (subtotalPence < k.minimumOrderPence) throw new ActionError(`Minimum order is ${pounds(k.minimumOrderPence)}.`)
+      if (!collect && subtotalPence < k.minimumOrderPence) throw new ActionError(`Minimum order is ${pounds(k.minimumOrderPence)}.`)
       const deliveryFeePence = address ? k.deliveryFeePence : 0
       const totalPence = subtotalPence + deliveryFeePence
       const ways = accepted(c, k).filter(way => way === 'online' || totalPence <= k.payInPersonUpToPence)
@@ -349,7 +373,7 @@ action('place_order', 'order', false,
         id: randomUUID(), buyerId: c.user.id, kitchenId: k.id, status: 'awaiting_payment', payment: 'unpaid',
         payToken: randomBytes(32).toString('base64url'), fulfilment: input.fulfilment, dueAt: due.toISOString(), dueDay: local.day,
         deliveryAddress: address, note: input.note ?? null, allergyNote: input.allergyNote ?? null, items: JSON.stringify(items),
-        subtotalPence, deliveryFeePence, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(), payBy: c.now().getTime() + 30 * 60_000,
+        subtotalPence, deliveryFeePence, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(), payBy: Math.min(c.now().getTime() + 30 * 60_000, collect?.until ?? Infinity),
       }
       await insert(c.db, 'orders', order)
       return orderView(c, await buyerOrder(c, order.id), 'buyer')
@@ -379,8 +403,15 @@ export function answerTime(placed: Date, order: Row) {
 const shortTime = (at: number) => new Date(at).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: '2-digit', minute: '2-digit' })
 
 export async function orderPlaced(c: Context, order: Row, ownerId: string) {
+  const payment = order.payWith === 'online' ? 'paid' : 'due'
+  if (collectFrom(order)) {
+    // The seller already said this food is ready, so there is nothing to accept.
+    await update(c.db, 'orders', order.id, { status: 'ready', payment })
+    await notify(c, ownerId, 'Ready-now food sold', `${pounds(order.totalPence)}${payment === 'paid' ? '' : `, ${paymentNames[order.payWith as PayWith]}`}. The buyer collects by ${shortTime(new Date(order.dueAt).getTime())}.`, { orderId: order.id })
+    return
+  }
   const answerBy = Math.floor(answerTime(c.now(), order))
-  await update(c.db, 'orders', order.id, { answerBy, status: 'placed', payment: order.payWith === 'online' ? 'paid' : 'due' })
+  await update(c.db, 'orders', order.id, { answerBy, status: 'placed', payment })
   await notify(c, ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${shortDay(order)}. Accept or decline it by ${shortTime(answerBy)}, or it is cancelled.`, { orderId: order.id })
 }
 export async function orderForPayment(c: Context, payToken: string) {
@@ -456,7 +487,7 @@ action('get_updates', 'order', true, "What needs the signed-in person's attentio
       updates.push({ id: key, state, title, label, opens: 'kitchen', orderId: null, dueAt: null, amountPence: null, payWith: null, at: now })
     if (k) {
       const ways = JSON.parse(k.accepts) as PayWith[]
-      const { dishes, noPhoto } = (await c.db.get('SELECT COUNT(*) dishes, COUNT(*) FILTER (WHERE photoId IS NULL) noPhoto FROM dishes WHERE kitchenId = ? AND active = 1', k.id))!
+      const { dishes, noPhoto } = (await c.db.get('SELECT COUNT(*) dishes, COUNT(*) FILTER (WHERE photoId IS NULL) noPhoto FROM dishes WHERE kitchenId = ? AND active = 1 AND bagUntil IS NULL', k.id))!
       if (k.status === 'suspended') task('status', 'Kitchen suspended', 'Paused', 'stopped')
       if (k.status === 'pending') task('status', 'Documents', 'Being checked', 'doing')
       if (k.status === 'draft') task('status', 'Documents', 'Send')
@@ -516,7 +547,7 @@ action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status,
       invoices: await c.db.all("SELECT month, pence, status, chargeAt FROM invoices WHERE kitchenId = ? AND status != 'replaced' ORDER BY month DESC LIMIT 12", k.id),
       documentsExpire: k.documentsExpire, orderCount: totals.orderCount, salesPence: totals.salesPence,
       followerCount: (await c.db.get('SELECT COUNT(*) count FROM follows WHERE kitchenId = ?', k.id))!.count,
-      dishes: (await c.db.all('SELECT * FROM dishes WHERE kitchenId = ? ORDER BY seq', k.id)).map(dishView(c)),
+      dishes: (await c.db.all(`SELECT d.*, ${bagSql(c).sold} sold FROM dishes d WHERE d.kitchenId = ? AND ${bagSql(c).open} ORDER BY d.bagUntil IS NULL, d.seq`, k.id)).map(dishView(c)),
     }
   })
 
@@ -623,7 +654,7 @@ action('save_dish', 'kitchen', false,
     }
     const savedId = dishId ?? randomUUID()
     return withPhoto(photo, photoId => atomically(c, async c => {
-      const existing = dishId && await c.db.get(`SELECT photoId FROM dishes WHERE id = ? AND kitchenId = ? ${hold}`, dishId, k.id)
+      const existing = dishId && await c.db.get(`SELECT photoId FROM dishes WHERE id = ? AND kitchenId = ? AND bagUntil IS NULL ${hold}`, dishId, k.id)
       if (dishId && !existing) throw new ActionError('Dish not found.', 404)
       const row = {
         ...input, allergens: JSON.stringify(input.allergens), diets: JSON.stringify([...labels]),
@@ -634,6 +665,41 @@ action('save_dish', 'kitchen', false,
       return { result: dishView(c)((await c.db.get('SELECT * FROM dishes WHERE id = ?', savedId))!), replaced: existing ? existing.photoId : null }
     }))
   })
+
+action('offer_bag', 'kitchen', false,
+  'Offer food that is ready today, such as a surprise bag of extra or uncollected food. Buyers see every allergen from every dish that might be inside. Followers are told. Hide it with set_dish_active.',
+  {
+    name: text(80).default('Surprise bag'), dishIds: z.array(id).min(1).max(20).describe('Every dish that might be inside. Leaving one out hides its allergens from buyers.'),
+    count: z.int().min(1).max(100), pricePence: z.int().min(50).max(100000), usualPence: z.int().min(50).max(100000).describe('What this food normally costs on the menu'),
+    from: time.describe('UK time today'), until: time.describe('UK time today'),
+    safeToEat: z.literal(true).describe('The seller confirms the food was kept safely and is safe to eat until the end of collection'),
+  }, (input, c) => atomically(c, async c => {
+    const k = await liveKitchen(c, (await myKitchen(c)).id, hold)
+    const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
+    const now = Math.floor(c.now().getTime() / 60_000) * 60_000
+    const [from, until] = [input.from, input.until].map(t => now + (minutes(t) - minutes(londonTime(c.now()).time)) * 60_000)
+    if (until <= from || until < now + 30 * 60_000) throw new ActionError('Collection must end at least 30 minutes from now, today.')
+    if (input.pricePence >= input.usualPence) throw new ActionError('The price must be lower than what this food usually costs.')
+    const ids = [...new Set(input.dishIds)]
+    const inside = await c.db.all('SELECT * FROM dishes WHERE id = ANY(?) AND kitchenId = ? AND bagUntil IS NULL ORDER BY seq', ids, k.id)
+    if (inside.length < ids.length) throw new ActionError('Dish not found.', 404)
+    // The worst answer wins, so a bag never looks safer than anything that might be in it.
+    const answers = inside.map(d => JSON.parse(d.allergens) as Record<string, string>)
+    const worst = (a: string) => ['contains', 'may_contain'].find(answer => answers.some(x => x[a] === answer)) ?? 'does_not_contain'
+    const first = !await c.db.get(`SELECT 1 FROM dishes d WHERE d.kitchenId = ? AND d.active = 1 AND d.bagUntil > ?`, k.id, now)
+    const bagId = randomUUID()
+    await insert(c.db, 'dishes', {
+      id: bagId, kitchenId: k.id, name: input.name, description: `Could include: ${inside.map(d => d.name).join(', ')}.`, pricePence: input.pricePence, usualPence: input.usualPence,
+      category: inside[0].category, diets: JSON.stringify(diets.filter(diet => inside.every(d => JSON.parse(d.diets).includes(diet)))),
+      ingredients: inside.map(d => `${d.name}: ${d.ingredients}`).join('. '), allergens: JSON.stringify(Object.fromEntries(allergenNames.map(a => [a, worst(a)]))),
+      allergenDetail: [...new Set(inside.map(d => d.allergenDetail).filter(Boolean))].join('; '), portionsPerDay: input.count, bagFrom: from, bagUntil: until,
+    })
+    // One alert for each batch, so followers are not flooded.
+    if (first) await c.db.run(`INSERT INTO notifications (id, userId, title, body, kitchenId, createdAt)
+      SELECT gen_random_uuid()::text, userId, ?, ?, kitchenId, ? FROM follows WHERE kitchenId = ?`,
+      `Ready now at ${k.name}`, `${input.name} for ${pounds(input.pricePence)}. Collect today, ${input.from} to ${input.until}.`, c.now().getTime(), k.id)
+    return dishView(c)((await c.db.get('SELECT * FROM dishes WHERE id = ?', bagId))!)
+  }))
 
 action('set_dish_active', 'kitchen', false, 'Show or hide a dish on the menu.', { dishId: id, active: z.boolean() }, async (input, c) => {
   const changed = await c.db.run('UPDATE dishes SET active = ? WHERE id = ? AND kitchenId = ?', Number(input.active), input.dishId, (await myKitchen(c)).id)

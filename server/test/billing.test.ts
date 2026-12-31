@@ -148,6 +148,20 @@ test('paying for an order that was cancelled or has closed is refunded, not cook
   assert.equal((await get(late)).status, 'cancelled')
 })
 
+test('a payment that arrives after a surprise bag can be collected is refunded', async () => {
+  const before = clock
+  try {
+    clock = new Date(`${clock.toISOString().slice(0, 10)}T12:00:00Z`)
+    const bag = await ok('offer_bag', { dishIds: [dishId], count: 1, pricePence: 300, usualPence: 900, from: '12:00', until: '12:40', safeToEat: true }, seller)
+    clock = new Date(clock.getTime() + 20 * 60_000)
+    const late = await ok('place_order', { kitchenId, items: [{ dishId: bag.id, quantity: 1 }], fulfilment: 'pickup', dueAt: clock.toISOString() }, buyer)
+    await openPage(late)
+    clock = new Date(clock.getTime() + 25 * 60_000)
+    await paid(late)
+    assert.deepEqual([(await get(late)).status, (await get(late)).payment], ['cancelled', 'refunded'])
+  } finally { clock = before }
+})
+
 test('cash commission is invoiced on the 1st, charged 3 days later, and only for the past month', async () => {
   await owe(0)
   const cash = async () => { const o = await place('cash'); await openPage(o); await finish(o) }

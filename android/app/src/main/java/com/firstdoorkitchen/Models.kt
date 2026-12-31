@@ -14,6 +14,7 @@ val ukTime: ZoneId = ZoneId.of("Europe/London")
 
 fun pounds(pence: Int): String = NumberFormat.getCurrencyInstance(Locale.UK).format(pence / 100.0)
 fun shortTime(iso: String): String = Instant.parse(iso).atZone(ukTime).format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.UK))
+fun clock(iso: String): String = Instant.parse(iso).atZone(ukTime).format(DateTimeFormatter.ofPattern("HH:mm"))
 fun shortDay(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ukTime).format(DateTimeFormatter.ofPattern("d MMM", Locale.UK))
 
 val allergenNames = listOf(
@@ -53,11 +54,17 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
 )
 @Serializable data class AllergenHint(val allergen: String, val reason: String)
 
+/** Food that is ready to collect today. */
+@Serializable data class Bag(val from: String, val until: String, val usualPence: Int, val left: Int) {
+    val times: String get() = "${clock(from)} to ${clock(until)}"
+}
+
 @Serializable data class Dish(
     val id: String, val name: String, val description: String, val pricePence: Int, val ingredients: String,
     val allergens: Map<String, String>, val allergenDetail: String, val portionsPerDay: Int, val active: Boolean,
-    val photoUrl: String? = null, val smallPhotoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(),
+    val photoUrl: String? = null, val smallPhotoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(), val bag: Bag? = null,
 ) {
+    val most: Int get() = bag?.left ?: portionsPerDay
     val dietText: String get() = diets.filterNot { it == "vegetarian" && "vegan" in diets }.joinToString().capital()
 }
 
@@ -112,8 +119,9 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
     val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val payWith: String = "online", val pin: String? = null, val fulfilment: String, val dueAt: String,
     val items: List<OrderItem>, val deliveryFeePence: Int, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
     val reason: String? = null, val paymentUrl: String? = null, val pickup: Pickup? = null, val courier: Courier? = null,
-    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val answerBy: String? = null, val kitchenPhotoUrl: String? = null,
+    val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val answerBy: String? = null, val kitchenPhotoUrl: String? = null, val collectFrom: String? = null,
 ) {
+    val time: String get() = collectFrom?.let { "${shortTime(it)} to ${clock(dueAt)}" } ?: shortTime(dueAt)
     val paidInPerson: String? get() = when (payWith) { "cash" -> "in cash"; "card" -> "by card"; else -> null }
     val isOpen: Boolean get() = status !in setOf("completed", "rejected", "cancelled")
 

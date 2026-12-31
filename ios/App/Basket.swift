@@ -20,7 +20,15 @@ import SwiftUI
     var subtotalPence: Int { dishes.reduce(0) { $0 + $1.pricePence * counts[$1.id]! } }
 
     func count(_ dishId: String, in kitchenId: String) -> Int { kitchen?.id == kitchenId ? counts[dishId] ?? 0 : 0 }
-    func belongs(to kitchenId: String) -> Bool { isEmpty || kitchen?.id == kitchenId }
+    /// Each order goes to one kitchen. Ready-now food and food ordered ahead need separate orders.
+    func takes(_ dish: Dish, from kitchenId: String) -> Bool { isEmpty || kitchen?.id == kitchenId && dishes.allSatisfy { ($0.bag == nil) == (dish.bag == nil) } }
+    /// When ready-now food can be collected. Nil for food ordered ahead.
+    var collect: Bag? {
+        let bags = dishes.compactMap(\.bag)
+        guard var bag = bags.first else { return nil }
+        bag.from = bags.map(\.from).max()!; bag.until = bags.map(\.until).min()!
+        return bag
+    }
     /// Starts a new basket when the dish is from another kitchen.
     func set(_ dishId: String, _ count: Int, from new: Kitchen) {
         if kitchen?.id != new.id { counts = [:] }

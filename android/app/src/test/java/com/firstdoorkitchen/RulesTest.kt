@@ -15,6 +15,10 @@ class RulesTest {
         assertEquals(1200, basket.updated(kitchen.copy(dishes = listOf(dish("a", 600))))!!.subtotalPence)
         assertNull(basket.updated(kitchen.copy(dishes = emptyList())))
         assertNull(basket.with("a", 0)!!.with("b", 0))
+        val early = dish("x", 100).copy(bag = Bag("2027-07-01T16:00:00.000Z", "2027-07-01T18:00:00.000Z", 300, 2))
+        val late = dish("y", 100).copy(bag = Bag("2027-07-01T17:00:00.000Z", "2027-07-01T19:00:00.000Z", 300, 2))
+        assertTrue(basket.takes(dish("b", 300), "k")); assertTrue(!basket.takes(dish("b", 300), "other")); assertTrue(!basket.takes(early, "k"))
+        assertEquals("18:00 to 19:00", Basket(kitchen.copy(dishes = listOf(early, late)), mapOf("x" to 1, "y" to 1)).collect!!.times)
     }
 
     @Test fun amountsReadTheWaySellersBuyThem() {

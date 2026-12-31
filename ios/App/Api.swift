@@ -38,10 +38,17 @@ nonisolated struct Listing: Codable, Sendable {
     var allergensToCheck: [Check], questions: [String]
 }
 
+/// Food that is ready to collect today.
+nonisolated struct Bag: Codable, Hashable, Sendable {
+    var from: String, until: String, usualPence: Int, left: Int
+    var times: String { "\(Order.clock(from)) to \(Order.clock(until))" }
+}
+
 nonisolated struct Dish: Codable, Identifiable, Hashable, Sendable {
     var id: String, name: String, description: String, pricePence: Int, ingredients: String
     var allergens: [String: String], allergenDetail: String, portionsPerDay: Int, active: Bool
-    var photoUrl: URL?, smallPhotoUrl: URL?, category: String, diets: [String]
+    var photoUrl: URL?, smallPhotoUrl: URL?, category: String, diets: [String], bag: Bag? = nil
+    var most: Int { bag?.left ?? portionsPerDay }
     var dietText: String { diets.filter { !($0 == "vegetarian" && diets.contains("vegan")) }.joined(separator: ", ").capitalizedFirst }
 }
 
@@ -74,11 +81,22 @@ nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     var id: String, kitchenId: String, kitchenName: String, status: String, payment: String, payWith: String, pin: String?, fulfilment: String, dueAt: String
     var items: [Item], subtotalPence: Int, deliveryFeePence: Int, totalPence: Int
     var note: String?, allergyNote: String?, reason: String?, paymentUrl: String?, pickup: Pickup?, courier: Courier?
-    var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?, answerBy: String?
+    var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?, answerBy: String?, collectFrom: String?
 
     var due: Date { Self.date(dueAt) ?? .distantPast }
     /// Such as "Fri 14:30". Nil once the kitchen has answered.
     var answerTime: String? { answerBy.flatMap(Self.date)?.formatted(.dateTime.weekday().hour().minute()) }
+    /// Such as "Fri 1 Jan at 14:30", or a range for food that is ready now.
+    var time: String {
+        guard let from = collectFrom.flatMap(Self.date) else { return Self.long(due) }
+        return "\(Self.long(from)) to \(Self.clock(dueAt))"
+    }
+    private static func long(_ date: Date) -> String { date.formatted(Date.FormatStyle(timeZone: uk).weekday().day().month().hour().minute()) }
+    /// UK time such as "18:00", whatever clock the phone uses. The server reads this format too.
+    static func clock(_ iso: String) -> String {
+        date(iso)?.formatted(Date.VerbatimFormatStyle(format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", timeZone: uk, calendar: Calendar(identifier: .gregorian))) ?? ""
+    }
+    private static let uk = TimeZone(identifier: "Europe/London")!
     private static func date(_ iso: String) -> Date? { try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
     var paidInPerson: String? { ["cash": "in cash", "card": "by card"][payWith] }
     var isOpen: Bool { !["completed", "rejected", "cancelled"].contains(status) }

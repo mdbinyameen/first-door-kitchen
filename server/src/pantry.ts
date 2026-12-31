@@ -21,7 +21,7 @@ export const costOf = (items: { item: Row; amount: number }[]) => items.some(i =
 
 export async function pantry(c: Context, kitchenId: string) {
   const stock = await stockRows(c.db, kitchenId)
-  const dishes = await c.db.all('SELECT id, name, pricePence, recipePortions FROM dishes WHERE kitchenId = ? ORDER BY seq', kitchenId)
+  const dishes = await c.db.all('SELECT id, name, pricePence, recipePortions FROM dishes WHERE kitchenId = ? AND bagUntil IS NULL ORDER BY seq', kitchenId)
   const parts = await c.db.all('SELECT r.* FROM recipeItems r JOIN dishes d ON d.id = r.dishId WHERE d.kitchenId = ?', kitchenId)
   const recipes = dishes.map(d => ({ dish: d, items: parts.filter(p => p.dishId === d.id).map(p => ({ item: stock.find(s => s.id === p.stockId)!, amount: p.amount as number })) }))
   return { stock, recipes }
@@ -87,7 +87,7 @@ const recipe = {
   items: z.array(z.strictObject({ name, unit, amount: some })).max(60),
 }
 async function ownDish(c: Context, kitchenId: string, dishId: string) {
-  const dish = await c.db.get('SELECT * FROM dishes WHERE id = ? AND kitchenId = ?', dishId, kitchenId)
+  const dish = await c.db.get('SELECT * FROM dishes WHERE id = ? AND kitchenId = ? AND bagUntil IS NULL', dishId, kitchenId)
   if (!dish) throw new ActionError('Dish not found.', 404)
   return dish
 }
