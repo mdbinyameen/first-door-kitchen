@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import Stripe from 'stripe'
+import sharp from 'sharp'
 import { allergenNames } from '../src/actions.ts'
 import { createApp } from '../src/app.ts'
 import { runBilling } from '../src/billing.ts'
@@ -37,6 +38,7 @@ const post = async (path: string, body: unknown, token?: string) => {
   return { status: r.status, body: await r.json() as any }
 }
 const ok = async (action: string, input: unknown, token?: string) => { const r = await post(`/api/${action}`, input, token); assert.equal(r.status, 200, `${action}: ${r.body.error}`); return r.body }
+const photo = (await sharp({ create: { width: 20, height: 20, channels: 3, background: 'white' } }).jpeg().toBuffer()).toString('base64')
 const fails = async (action: string, input: unknown, token: string, pattern: RegExp) => { const r = await post(`/api/${action}`, input, token); assert.notEqual(r.status, 200); assert.match(r.body.error, pattern) }
 const event = async (e: PaymentEvent) => assert.equal((await post('/stripe/webhook', e)).status, 200)
 const openPage = (order: any) => fetch(order.paymentUrl, { method: 'POST', redirect: 'manual' })
@@ -65,7 +67,7 @@ before(async () => {
   const probe = createServer().listen(0, '127.0.0.1'); await once(probe, 'listening')
   const { port } = probe.address() as AddressInfo; probe.close(); await once(probe, 'close')
   base = `http://127.0.0.1:${port}`
-  server = createApp({ db, baseUrl: base, now: () => clock, findPostcode: async () => ({ lat: 51.58, lng: -0.02 }), payments: fake })
+  server = createApp({ db, baseUrl: base, now: () => clock, findPostcode: async () => ({ lat: 51.58, lng: -0.02 }), findFoodBusinesses: async () => [], payments: fake })
   server.listen(port, '127.0.0.1'); await once(server, 'listening')
   const account = async (n: string) => (await post('/auth/sign-up', { email: `${n}@example.com`, password: 'long-enough-1', name: n })).body.token as string
   seller = await account('seller'); buyer = await account('buyer'); await account('staff')
@@ -77,7 +79,8 @@ before(async () => {
 after(async () => { server.close(); server.closeAllConnections(); await db.close(); await admin.run(`DROP DATABASE ${name}`); await admin.close() })
 
 test('a kitchen cannot go live until it can be paid, and cash needs a saved card', async () => {
-  const documents = { registrationRef: 'r', hygieneCertificateRef: 'h', insuranceRef: 'i', documentsExpire: '2029-01-01', sellerIsResponsible: true }
+  const documents = { registrationRef: 'r', hygieneCertificateRef: 'h', insuranceRef: 'i', documentsExpire: new Date(clock.getTime() + 300 * day).toISOString().slice(0, 10), sellerIsResponsible: true }
+  for (const kind of ['hygiene', 'insurance']) await ok('save_kitchen_document', { kind, photo }, seller)
   await fails('submit_kitchen_documents', documents, seller, /Set up online payments/)
   assert.equal((await ok('set_up_online_payments', {}, seller)).url, `https://stripe.test/acct_${kitchenId}`)
   await bill(); assert.equal((await mine()).onlinePaymentsReady, false)

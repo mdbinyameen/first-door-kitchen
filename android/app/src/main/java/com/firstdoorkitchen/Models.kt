@@ -1,6 +1,7 @@
 package com.firstdoorkitchen
 
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -80,9 +81,10 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
     val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,
-    val paused: Boolean = false, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
+    val paused: Boolean = false, val hygieneRating: String? = null, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
+    val documentsExpire: String? = null, val registeredName: String = "", val waitingFor: List<String> = emptyList(), val documents: List<String> = emptyList(),
     val freeOrdersLeft: Int = 0, val owedPence: Int = 0, val owedLimitPence: Int = Int.MAX_VALUE,
     val testMode: Boolean = true, val onlinePaymentsReady: Boolean = false, val commissionCardSaved: Boolean = false, val commissionOverdue: Boolean = false,
     val invoices: List<Invoice> = emptyList(),
@@ -90,6 +92,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
 ) {
     /** A kitchen without its own picture shows its food instead. */
     val bannerUrl: String? get() = photoUrl ?: dishes.firstNotNullOfOrNull { it.photoUrl }
+    val renewDocuments: Boolean get() = documentsExpire?.let { it <= LocalDate.now(ukTime).plusDays(30).toString() } ?: false
     val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
     val practical: String get() = listOfNotNull(
         distanceKm?.let { "$it km" }, if (offersDelivery) "Pickup or delivery" else "Pickup only",

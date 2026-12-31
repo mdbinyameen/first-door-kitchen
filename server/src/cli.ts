@@ -4,6 +4,10 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { actions } from './actions.ts'
+import './billing.ts'
+import './checks.ts'
+import './money.ts'
+import './pantry.ts'
 
 const server = (process.env.FDK_URL ?? 'http://localhost:8420').replace(/\/$/, '')
 const tokenFile = join(homedir(), '.config', 'first-door-kitchen', 'token.json')

@@ -24,14 +24,14 @@ export async function seedDemo(db: Db, baseUrl: string) {
   for (const { email, name, kitchen: { lat, lng, ...kitchen }, dishes } of sellers) {
     await signUp(db, { email, name, password: demoPassword })
     const { id } = await db.get('SELECT id FROM users WHERE email = ?', email) as { id: string }
-    const c: Context = { db, baseUrl, now: () => new Date(), findPostcode: async () => ({ lat, lng }), writeDraft, writeRecipe, readBill, user: { id, name, scopes: ['order', 'kitchen', 'admin'] as Scope[] } }
+    const c: Context = { db, baseUrl, now: () => new Date(), findPostcode: async () => ({ lat, lng }), writeDraft, writeRecipe, readBill, findFoodBusinesses: async () => [], user: { id, name, scopes: ['order', 'kitchen', 'admin'] as Scope[] } }
     const saved = await runAction('save_kitchen', { ...kitchen, address: '1 Example Street', openFrom: '11:00', openTo: '20:00' }, c) as { id: string }
     for (const { contains, may, detail, ...dish } of dishes as (typeof sellers)[number]['dishes']) {
       await runAction('save_dish', { ...dish, allergenDetail: detail, portionsPerDay: 20, allergens: Object.fromEntries(allergenNames.map(a =>
         [a, (contains as string[]).includes(a) ? 'contains' : (may as string[]).includes(a) ? 'may_contain' : 'does_not_contain'])) }, c)
     }
-    await runAction('submit_kitchen_documents', { registrationRef: 'DEMO', hygieneCertificateRef: 'DEMO', insuranceRef: 'DEMO', documentsExpire: '2099-01-01', sellerIsResponsible: true }, c)
-    await runAction('review_kitchen', { kitchenId: saved.id, decision: 'approve', message: 'Demo kitchen' }, c)
+    // Demo sellers are not on the public hygiene list, so they skip the checks.
+    await db.run("UPDATE kitchens SET status = 'live', registrationRef = 'DEMO', documentsExpire = '2099-01-01', foodRating = '5' WHERE id = ?", saved.id)
   }
   await signUp(db, { email: 'buyer@example.com', name: 'Sam', password: demoPassword })
 }

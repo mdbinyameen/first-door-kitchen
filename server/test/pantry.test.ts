@@ -19,7 +19,7 @@ const photo = (await sharp({ create: { width: 200, height: 400, channels: 3, bac
 const server = createApp({
   db, baseUrl: 'http://test', now: () => new Date('2027-01-04T10:00:00Z'), findPostcode: async () => ({ lat: 51.58, lng: -0.02 }),
   writeRecipe: async from => { asked = from; return suggested },
-  readBill: async () => bill,
+  readBill: async () => bill, findFoodBusinesses: async () => [],
 })
 let seller = '', buyer = '', other = '', kitchenId = '', biryani = '', dal = ''
 

@@ -22,7 +22,18 @@ cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 
 Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller), `priya@example.com` (seller). Search near `E17 7JN`.
 
-Staff approve sellers from the command line. Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review` and `fdk review_kitchen`.
+### Seller checks
+
+`server/src/checks.ts` puts a kitchen live without staff when all of these are true:
+
+- One business in the public [Food Standards Agency list](https://ratings.food.gov.uk) has the same name and postcode, and no other kitchen uses it. Councils hide home addresses, so the first half of the postcode is enough when the list shows no more.
+- Its rating is 3 or more, Pass, or awaiting inspection.
+- The seller uploaded a hygiene certificate and insurance, and gave an expiry date that has not passed.
+- Stripe has confirmed the seller, when Stripe is set up.
+
+Everything else waits for staff with the reason. Listings are checked again every week, and a rating below 3 pauses the kitchen. Sellers are reminded 30 and 7 days before documents expire. A report of illness or an allergic reaction pauses the kitchen at once if that person had an order there in the last 30 days.
+
+Make an account staff with `node src/grant-admin.ts you@example.com`, then use `fdk list_kitchens_for_review`, `fdk get_kitchen_document` and `fdk review_kitchen`.
 
 ## Photos and writing help
 
@@ -112,7 +123,7 @@ gh variable set FDK_API_URL --body https://your-server
 - Without Stripe keys, payments are a test page and take no money, and the server refuses to start with `NODE_ENV=production`. See [Payments](#payments). They have been tested against a stand-in, not a real Stripe account yet.
 - Ask an accountant whether the monthly commission invoice needs VAT and your company details. The app only shows the amount.
 - Alerts appear inside the app only. Phone push needs Apple and Firebase keys.
-- Sellers type document references. They can't upload the documents, and staff check them by hand.
+- Nobody reads uploaded certificates unless a kitchen needs staff, and the public list does not prove that the seller is the business they name. A dishonest seller could type another business's name. Look at `get_kitchen_document` now and then.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.
 - Email addresses are not verified, and there is no password reset.
 - Reports to HMRC, terms, a privacy policy and platform liability need professional advice.

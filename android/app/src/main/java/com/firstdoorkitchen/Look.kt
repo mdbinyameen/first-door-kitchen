@@ -133,6 +133,7 @@ private val smaller = Typography().run {
 @Composable fun KitchenFacts(k: Kitchen, all: Boolean) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (k.paused) Fact(R.drawable.ic_timer, "Busy today", "Busy, no new orders today")
     k.rating?.let { Fact(R.drawable.ic_star, "${String.format(Locale.UK, "%.1f", it)} (${k.reviewCount})", "Rated ${String.format(Locale.UK, "%.1f", it)} from ${k.reviewCount} reviews") }
+    k.hygieneRating?.let { Fact(R.drawable.ic_restaurant, "Hygiene: $it", "Food hygiene rating: $it") }
     k.distanceKm?.let { Fact(R.drawable.ic_location_on, "$it km", "$it km away") }
     if (!k.offersDelivery || all) Fact(R.drawable.ic_shopping_bag, "Pickup", "Pickup around ${k.area}")
     if (k.offersDelivery) Fact(R.drawable.ic_two_wheeler, if (k.deliveryFeePence == 0) "Free" else pounds(k.deliveryFeePence), "Delivery for ${pounds(k.deliveryFeePence)}")

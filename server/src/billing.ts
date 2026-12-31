@@ -19,7 +19,7 @@ export async function refreshAccount(c: Context, k: Row) {
   if (!c.payments || !k.stripeAccountId) return
   const ready = await c.payments.canTakePayments(k.stripeAccountId)
   if (ready === !!k.stripeReady) return
-  await update(c.db, 'kitchens', k.id, { stripeReady: Number(ready) })
+  await update(c.db, 'kitchens', k.id, { stripeReady: Number(ready), ...(k.status === 'pending' && { checkAt: c.now().getTime() }) })
   await notify(c, k.ownerId, ready ? 'Online payments are on' : 'Online payments are paused',
     ready ? 'Buyers can now pay you online. The money goes to your Stripe account.' : 'Stripe needs something from you. Open online payments in My kitchen.', { kitchenId: k.id })
 }

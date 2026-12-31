@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -162,6 +163,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var kitchen by remember { mutableStateOf<Kitchen?>(null) }
     var reporting by rememberSaveable { mutableStateOf(false) }
     var report by rememberSaveable { mutableStateOf("") }
+    var reportKind by rememberSaveable { mutableStateOf("other") }
     val token by Session.token.collectAsStateWithLifecycle()
     Refresh(id) {
         val latest = Session.call<Kitchen>("get_kitchen", "kitchenId" to id)
@@ -249,11 +251,14 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         item {
             if (k.reviews.isNotEmpty()) Heading("Reviews")
             k.reviews.forEach { Text("${it.rating} out of 5", fontWeight = FontWeight.SemiBold); if (it.comment.isNotEmpty()) Text(it.comment) }
-            Quiet("The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.")
+            Quiet((if (k.hygieneRating != null) "The hygiene rating comes from the Food Standards Agency. " else "") + "The seller has provided registration, hygiene and insurance references. Allergen answers come from the seller, and home kitchens carry a cross-contamination risk.")
             if (token != null) TextButton({ reporting = !reporting }) { Text("Report a problem") }
             if (reporting) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("illness" to "Someone became ill", "allergy" to "Allergy problem", "other" to "Something else").forEach { (kind, label) -> FilterChip(reportKind == kind, { reportKind = kind }, { Text(label) }) }
+                }
                 Field("What happened?", report, lines = 3) { report = it }
-                Act("Send report", enabled = report.isNotBlank(), quiet = true) { Session.run("report_kitchen", "kitchenId" to id, "reason" to report); report = ""; reporting = false }
+                Act("Send report", enabled = report.isNotBlank(), quiet = true) { Session.run("report_kitchen", "kitchenId" to id, "kind" to reportKind, "reason" to report); report = ""; reporting = false }
             }
         }
     }
