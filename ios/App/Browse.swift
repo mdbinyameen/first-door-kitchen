@@ -31,8 +31,9 @@ struct BrowseView: View {
             .basketBar()
             .navigationTitle(postcode.isEmpty ? "" : "Near \(postcode)")
             .navigationDestination(for: String.self) { KitchenView(kitchenId: $0) }
+            .topIcons()
             .toolbar {
-                if !postcode.isEmpty {
+                if !postcode.isEmpty { ToolbarItemGroup(placement: .topBarLeading) {
                     Button(onMap ? "List" : "Map", systemImage: onMap ? "list.bullet" : "map") { onMap.toggle() }
                     Menu("Filters", systemImage: avoid.isEmpty && !deliveryOnly ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") {
                         Toggle("Delivers to me", isOn: $deliveryOnly)
@@ -43,7 +44,7 @@ struct BrowseView: View {
                         }
                         Button("Change postcode") { typed = ""; kitchens = nil; postcode = "" }
                     }
-                }
+                } }
             }
             .task(id: search) {
                 try? await Task.sleep(for: .milliseconds(300))

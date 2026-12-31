@@ -148,6 +148,10 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
     static let shared = Session()
     private(set) var token: String? = Keychain.read()
     var signedIn: Bool { token != nil }
+    /// The tab on screen.
+    var tab = "nearby"
+    private(set) var updates: [Update]?
+    func loadUpdates() async throws { let list: UpdateList = try await call("get_updates"); updates = list.updates }
 
     private struct Token: Codable { var token: String }
 
@@ -157,7 +161,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
         Keychain.write(result.token)
         token = result.token
     }
-    func signOut() { Keychain.write(nil); token = nil }
+    func signOut() { Keychain.write(nil); token = nil; updates = nil }
     func deleteAccount(email: String, password: String) async throws {
         let _: Done = try await send("auth/delete-account", ["email": email, "password": password])
         signOut()

@@ -25,7 +25,7 @@ struct OrdersView: View {
                 if orders == nil { ProgressView() }
                 else if orders!.isEmpty { ContentUnavailableView("No orders yet", systemImage: "bag", description: Text("Find a kitchen in Nearby and place your first order.")) }
             }
-            .navigationTitle("Orders")
+            .navigationTitle("Orders").topIcons()
             .navigationDestination(for: String.self) { OrderView(orderId: $0) }
             .task { await load() }.refreshable { await load() }
             .failure($problem)

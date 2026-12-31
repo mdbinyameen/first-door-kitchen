@@ -2,17 +2,19 @@ import SwiftUI
 
 @main struct FirstDoorApp: App {
     @State private var session = Session.shared
-    @State private var tab = "nearby"
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $tab) {
+            TabView(selection: $session.tab) {
                 Tab("Nearby", systemImage: "fork.knife", value: "nearby") { BrowseView() }
                 Tab("Orders", systemImage: "bag", value: "orders") { SignedIn("See your orders") { OrdersView() } }
                 Tab("My kitchen", systemImage: "frying.pan", value: "kitchen") { SignedIn("Sell from your kitchen") { SellerView() } }
-                Tab("Account", systemImage: "person", value: "account") { SignedIn("Your account") { AccountView { tab = "kitchen" } } }
             }
             .tint(.doorBlue)
             .environment(session)
+            .task(id: session.token) {
+                // Remote push replaces this repeat once an Apple key exists.
+                while !Task.isCancelled && session.signedIn { try? await session.loadUpdates(); try? await Task.sleep(for: .seconds(30)) }
+            }
         }
     }
 }
@@ -50,11 +52,34 @@ struct SignInForm: View {
     }
 }
 
+extension View {
+    /// Notifications and account, at the top of each tab.
+    func topIcons() -> some View { modifier(TopIcons()) }
+}
+private struct TopIcons: ViewModifier {
+    @Environment(Session.self) private var session
+    @State private var notifications = false
+    @State private var account = false
+    private var waiting: Int { session.updates?.count { $0.state == "todo" } ?? 0 }
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { notifications = true } label: {
+                    Image(systemName: "bell").overlay(alignment: .topTrailing) {
+                        if waiting > 0 { Text("\(waiting)").font(.caption2.bold()).foregroundStyle(.white).padding(.horizontal, 5).background(.red, in: .capsule).offset(x: 9, y: -7) }
+                    }
+                }.accessibilityLabel(waiting > 0 ? "Notifications, \(waiting) to do" : "Notifications")
+                Button("Account", systemImage: "person") { account = true }
+            }
+        }
+        .sheet(isPresented: $notifications) { SignedIn("Your notifications") { NotificationsView() } }
+        .sheet(isPresented: $account) { SignedIn("Your account") { AccountView() } }
+    }
+}
+
 struct AccountView: View {
     @Environment(Session.self) private var session
-    let openKitchen: () -> Void
-    @State private var updates: [Update]?
-    @State private var all = false
+    @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
     @State private var deleting = false
     @State private var email = ""
@@ -63,7 +88,34 @@ struct AccountView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let updates {
+                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { session.signOut(); dismiss() }
+                Button("Delete account", systemImage: "trash", role: .destructive) { deleting = true }
+            }
+            .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Close") { dismiss() } }
+            .alert("Delete your account?", isPresented: $deleting) {
+                TextField("Email", text: $email).textInputAutocapitalization(.never)
+                SecureField("Password", text: $password)
+                Button("Delete account", role: .destructive) {
+                    Task { do { try await session.deleteAccount(email: email, password: password); dismiss() } catch { problem = error.localizedDescription } }
+                }
+                Button("Keep account", role: .cancel) {}
+            } message: { Text("This removes your details and closes your kitchen if you have one. It can't be undone.") }
+            .failure($problem)
+        }
+    }
+}
+
+struct NotificationsView: View {
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @State private var all = false
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let updates = session.updates {
                     let todo = updates.filter { $0.state == "todo" }, doing = updates.filter { $0.state == "doing" }
                     let past = updates.filter { $0.state != "todo" && $0.state != "doing" }
                     Section {
@@ -80,27 +132,16 @@ struct AccountView: View {
                         }
                     }
                 } else { ProgressView().frame(maxWidth: .infinity) }
-                Section {
-                    Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { session.signOut() }
-                    Button("Delete account", systemImage: "trash", role: .destructive) { deleting = true }
-                }
             }
-            .navigationTitle("Account")
+            .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Close") { dismiss() } }
             .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }.refreshable { await load() }
-            .alert("Delete your account?", isPresented: $deleting) {
-                TextField("Email", text: $email).textInputAutocapitalization(.never)
-                SecureField("Password", text: $password)
-                Button("Delete account", role: .destructive) {
-                    Task { do { try await session.deleteAccount(email: email, password: password) } catch { problem = error.localizedDescription } }
-                }
-                Button("Keep account", role: .cancel) {}
-            } message: { Text("This removes your details and closes your kitchen if you have one. It can't be undone.") }
             .failure($problem)
         }
     }
     private func load() async {
-        do { let list: UpdateList = try await session.call("get_updates"); updates = list.updates }
-        catch { if updates == nil && !Task.isCancelled { problem = error.localizedDescription } }
+        do { try await session.loadUpdates() }
+        catch { if session.updates == nil && !Task.isCancelled { problem = error.localizedDescription } }
     }
 
     /// Colour, picture and words together, so nothing depends on seeing colour.
@@ -125,7 +166,7 @@ struct AccountView: View {
         switch update.opens {
         case "order": NavigationLink { OrderView(orderId: update.orderId ?? "") } label: { line(update) }
         case "kitchenOrder": NavigationLink { KitchenOrderPage(orderId: update.orderId ?? "") } label: { line(update) }
-        case "kitchen": Button(action: openKitchen) { line(update) }.tint(.primary)
+        case "kitchen": Button { session.tab = "kitchen"; dismiss() } label: { line(update) }.tint(.primary)
         default: line(update)
         }
     }
