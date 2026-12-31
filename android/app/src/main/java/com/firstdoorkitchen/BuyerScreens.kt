@@ -334,7 +334,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         item {
             Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 FoodPicture(o.kitchenPhotoUrl, Modifier.size(96.dp))
-                Column { Title(o.statusText); Text(o.kitchenName); Text(shortTime(o.dueAt)) }
+                Column { Title(o.statusText); Text(o.kitchenName); Text(shortTime(o.dueAt)); o.answerBy?.let { Quiet("Answer due by ${shortTime(it)}. No answer cancels the order${if (o.payment == "paid") " and refunds you" else ""}.") } }
             }
             if (o.progress > 0) LinearProgressIndicator({ o.progress }, Modifier.fillMaxWidth().padding(vertical = 16.dp).clearAndSetSemantics {})
             o.reason?.let { Text("From the kitchen: $it") }

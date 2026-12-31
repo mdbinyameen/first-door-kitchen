@@ -53,7 +53,7 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
     var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
     var accepts: [String], payInPersonUpToPence: Int
-    var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool
+    var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool, paused: Bool? = nil
     var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
     // Only sent to the kitchen's owner.
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?, freeOrdersLeft: Int?, owedPence: Int?, owedLimitPence: Int?
@@ -74,9 +74,12 @@ nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     var id: String, kitchenId: String, kitchenName: String, status: String, payment: String, payWith: String, pin: String?, fulfilment: String, dueAt: String
     var items: [Item], subtotalPence: Int, deliveryFeePence: Int, totalPence: Int
     var note: String?, allergyNote: String?, reason: String?, paymentUrl: String?, pickup: Pickup?, courier: Courier?
-    var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?
+    var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?, answerBy: String?
 
-    var due: Date { (try? Date(dueAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? .distantPast }
+    var due: Date { Self.date(dueAt) ?? .distantPast }
+    /// Such as "Fri 14:30". Nil once the kitchen has answered.
+    var answerTime: String? { answerBy.flatMap(Self.date)?.formatted(.dateTime.weekday().hour().minute()) }
+    private static func date(_ iso: String) -> Date? { try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
     var paidInPerson: String? { ["cash": "in cash", "card": "by card"][payWith] }
     var isOpen: Bool { !["completed", "rejected", "cancelled"].contains(status) }
     /// How far along the order is, 0 to 1.

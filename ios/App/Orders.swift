@@ -55,6 +55,7 @@ struct OrderView: View {
                             Text(order.statusText).font(.title.bold())
                             Text(order.kitchenName)
                             Text(order.due, format: .dateTime.weekday(.wide).day().month().hour().minute())
+                            if let time = order.answerTime { Text("Answer due by \(time). No answer cancels the order\(order.payment == "paid" ? " and refunds you" : "").").foregroundStyle(.secondary) }
                         }
                     }.accessibilityElement(children: .combine)
                     if order.progress > 0 { ProgressView(value: order.progress).animation(.easeInOut(duration: 0.6), value: order.progress).accessibilityHidden(true) }

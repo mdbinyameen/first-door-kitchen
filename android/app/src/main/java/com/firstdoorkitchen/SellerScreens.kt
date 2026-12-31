@@ -84,6 +84,10 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
                 "suspended" -> Text("Your kitchen is suspended. Check your updates in Account.")
                 "draft" -> { Text("Your kitchen isn't live yet. Send your documents to start selling."); Button({ form = "documents" }) { Text("Send documents") } }
             }
+            if (k.status == "live") {
+                if (k.paused) Text("Busy: no new orders until midnight.", fontWeight = FontWeight.Bold)
+                Act(if (k.paused) "Take orders again" else "Busy? Stop new orders today", quiet = !k.paused) { Session.run("pause_orders", "paused" to !k.paused); load() }
+            }
             Heading("Orders")
             if (orders.isEmpty()) Quiet("New orders appear here.")
         }
@@ -92,7 +96,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
             Column(Modifier.fillMaxWidth().clickable { onOrder(o.id) }.padding(vertical = 10.dp)) {
                 Text(shortTime(o.dueAt), fontWeight = FontWeight.SemiBold)
                 Text(o.items.joinToString { i -> "${i.quantity} × ${i.name}" })
-                Text(if (o.status == "placed") "Needs your answer" else o.statusText, color = if (o.status == "placed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(o.answerBy?.let { "Answer by ${shortTime(it)}" } ?: if (o.status == "placed") "Needs your answer" else o.statusText, color = if (o.status == "placed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 if (o.allergyNote != null) Text("Has an allergy note", fontWeight = FontWeight.Bold)
             }
             HorizontalDivider()
@@ -173,6 +177,7 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
     Page {
         item {
             Title(if (o.status == "placed") "Needs your answer" else o.statusText)
+            o.answerBy?.let { Text("Answer by ${shortTime(it)}, or it is cancelled.", fontWeight = FontWeight.Bold) }
             Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", shortTime(o.dueAt))
             o.deliveryAddress?.let { Text(it) }
             o.paidInPerson?.let { Text(if (o.payment == "due") "Collect ${pounds(o.totalPence)} $it" else "Paid $it", fontWeight = FontWeight.Bold) } ?: if (o.payment == "paid") Text("Paid online") else Unit

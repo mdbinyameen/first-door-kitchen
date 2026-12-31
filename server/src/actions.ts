@@ -167,7 +167,7 @@ function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
     openDays: JSON.parse(k.openDays), openFrom: k.openFrom, openTo: k.openTo, noticeHours: k.noticeHours,
     offersDelivery: !!k.offersDelivery, deliveryRadiusKm: k.deliveryRadiusKm,
     deliveryFeePence: k.deliveryFeePence, minimumOrderPence: k.minimumOrderPence,
-    accepts: accepted(c, k), payInPersonUpToPence: k.payInPersonUpToPence,
+    accepts: accepted(c, k), payInPersonUpToPence: k.payInPersonUpToPence, paused: k.pausedUntil > c.now().getTime(),
     documentsProvided: !!k.registrationRef, rating: k.rating as number | null, reviewCount: k.reviewCount as number, following: k.following as boolean,
   }
 }
@@ -191,7 +191,7 @@ function orderView(c: Context, o: Row, viewer: 'buyer' | 'seller') {
       ? { lat: o.courierLat, lng: o.courierLng, updatedAt: o.courierAt } : null,
     buyerName: viewer === 'seller' ? o.buyerName : null,
     deliveryAddress: o.deliveryAddress,
-    reviewed: o.reviewed as boolean,
+    reviewed: o.reviewed as boolean, answerBy: o.status === 'placed' && o.answerBy ? new Date(o.answerBy).toISOString() : null,
   }
 }
 
@@ -318,6 +318,7 @@ action('place_order', 'order', false,
     return atomically(c, async c => {
       // One order at a time for each kitchen, so the last portion cannot be sold twice.
       const k = await liveKitchen(c, input.kitchenId, hold)
+      if (k.pausedUntil > c.now().getTime()) throw new ActionError(`${k.name} is busy and takes no more new orders today. Try again tomorrow.`)
       const wanted = new Map<string, number>()
       for (const item of input.items) wanted.set(item.dishId, (wanted.get(item.dishId) ?? 0) + item.quantity)
       const reserved = (await c.db.all(
@@ -363,9 +364,21 @@ export const payOrder = (c: Context, payToken: string) => atomically(c, async c 
   if (order.payWith === 'online' && c.payments) throw new ActionError('Pay for this order first.')
   await orderPlaced(c, order, (await liveKitchen(c, order.kitchenId)).ownerId)
 })
+const hour = 3600_000
+/** Same-day orders get 2 hours, later days and big orders 6. Nothing runs out between 22:00 and 10:00, and the buyer always keeps half the time to eat elsewhere. */
+export function answerTime(placed: Date, order: Row) {
+  const portions = (JSON.parse(order.items) as Row[]).reduce((sum, i) => sum + i.quantity, 0)
+  let by = placed.getTime() + (order.dueDay !== londonTime(placed).day || portions >= 20 ? 6 : 2) * hour
+  const [h, m] = londonTime(new Date(by)).time.split(':').map(Number)
+  if (h < 10 || h >= 22) by += ((h >= 22 ? 34 : 10) - h) * hour - m * 60_000
+  return Math.min(by, (placed.getTime() + new Date(order.dueAt).getTime()) / 2)
+}
+const shortTime = (at: number) => new Date(at).toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'short', hour: '2-digit', minute: '2-digit' })
+
 export async function orderPlaced(c: Context, order: Row, ownerId: string) {
-  await update(c.db, 'orders', order.id, { status: 'placed', payment: order.payWith === 'online' ? 'paid' : 'due' })
-  await notify(c, ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${shortDay(order)}. Accept or decline it.`, { orderId: order.id })
+  const answerBy = Math.floor(answerTime(c.now(), order))
+  await update(c.db, 'orders', order.id, { answerBy, status: 'placed', payment: order.payWith === 'online' ? 'paid' : 'due' })
+  await notify(c, ownerId, 'New order', `${pounds(order.totalPence)}${order.payWith === 'online' ? '' : `, ${paymentNames[order.payWith as PayWith]},`} for ${shortDay(order)}. Accept or decline it by ${shortTime(answerBy)}, or it is cancelled.`, { orderId: order.id })
 }
 export async function orderForPayment(c: Context, payToken: string) {
   const order = await c.db.get(`${orderRows} WHERE o.payToken = ?`, payToken)
@@ -380,6 +393,18 @@ const undone = (c: Context, order: Row) => ({
   payment: { paid: 'refunded', due: 'not_taken' }[order.payment as string] ?? order.payment,
   ...(order.paymentId && { refundAt: c.now().getTime() }),
 })
+
+/** Runs every minute on every server. */
+export async function cancelUnanswered(c: Context) {
+  for (const { id } of await c.db.all("SELECT id FROM orders WHERE status = 'placed' AND answerBy <= ? LIMIT 100", c.now().getTime())) await atomically(c, async c => {
+    const order = await c.db.get(`${orderRows} WHERE o.id = ? AND o.status = 'placed' ${hold} OF o`, id)
+    if (!order) return // The kitchen answered, or another server got here first.
+    await update(c.db, 'orders', id, { status: 'rejected', ...undone(c, order), reason: 'The kitchen did not answer in time.' })
+    await notify(c, order.buyerId, 'Order cancelled', `${order.kitchenName} did not answer in time.${order.payment === 'paid' ? ' You will be refunded.' : ''}`, { orderId: id })
+    const { ownerId } = (await c.db.get('SELECT ownerId FROM kitchens WHERE id = ?', order.kitchenId))!
+    await notify(c, ownerId, 'You missed an order', `The order for ${shortDay(order)} was cancelled because it was not answered in time.`, { orderId: id })
+  }).catch(error => console.error(`Unanswered order ${id} was not cancelled:`, error))
+}
 
 action('list_my_orders', 'order', true, "List the signed-in buyer's orders, newest first, with live status.", {},
   async (_, c) => ({ orders: (await c.db.all(`${orderRows} WHERE o.buyerId = ? ORDER BY o.createdAt DESC LIMIT 100`, c.user.id)).map(o => orderView(c, o, 'buyer')) }))
@@ -444,7 +469,7 @@ action('get_updates', 'order', true, "What needs the signed-in person's attentio
       const items = JSON.parse(o.items) as Row[]
       let [state, label] = orderStates[o.status] ?? ['doing', 'Waiting for the kitchen']
       if (o.status === 'awaiting_payment') [state, label] = ['todo', o.payWith === 'online' ? 'Pay' : 'Confirm']
-      if (o.status === 'placed' && !buying) [state, label] = ['todo', 'Accept or decline']
+      if (o.status === 'placed' && !buying) [state, label] = ['todo', o.answerBy ? `Answer by ${shortTime(o.answerBy)}` : 'Accept or decline']
       if (o.status === 'ready' && buying && o.fulfilment === 'pickup') [state, label] = ['todo', 'Collect']
       if (o.payment === 'refunded') label += ', refunded'
       updates.push({
@@ -522,6 +547,12 @@ action('save_kitchen', 'kitchen', false,
       return { result: { id: saved.id as string, status: saved.status as string }, replaced: existing?.photoId }
     }))
   })
+
+action('pause_orders', 'kitchen', false, 'Stop new orders until midnight when the kitchen is busy, or start them again. Orders already placed are not affected.', { paused: z.boolean() }, async (input, c) => {
+  const [h, m] = londonTime(c.now()).time.split(':').map(Number)
+  await update(c.db, 'kitchens', (await myKitchen(c)).id, { pausedUntil: input.paused ? c.now().getTime() + (24 - h) * hour - m * 60_000 : 0 })
+  return { paused: input.paused }
+})
 
 action('submit_kitchen_documents', 'kitchen', false,
   'Send council registration, food hygiene certificate and insurance references for checking. The kitchen goes live after staff approve them.',

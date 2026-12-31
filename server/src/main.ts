@@ -1,3 +1,4 @@
+import { cancelUnanswered } from './actions.ts'
 import { createApp } from './app.ts'
 import { runBilling } from './billing.ts'
 import { openDb } from './db.ts'
@@ -15,8 +16,10 @@ const payments = STRIPE_SECRET_KEY ? stripePayments(STRIPE_SECRET_KEY, [STRIPE_W
 const db = await openDb()
 if (process.env.FDK_DEMO) await seedDemo(db, baseUrl)
 const server = createApp({ db, baseUrl, payments })
-if (payments) {
-  const bill = async () => { await runBilling(server.context()); setTimeout(bill, 60_000) }
-  void bill()
+const everyMinute = async () => {
+  await cancelUnanswered(server.context()).catch(error => console.error('Unanswered orders were not checked:', error))
+  if (payments) await runBilling(server.context())
+  setTimeout(everyMinute, 60_000)
 }
+void everyMinute()
 server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`First Door Kitchen: ${baseUrl}`))
