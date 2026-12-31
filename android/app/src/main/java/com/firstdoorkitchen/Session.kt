@@ -28,6 +28,8 @@ object Session {
     private val prefs by lazy { app.getSharedPreferences("session", Context.MODE_PRIVATE) }
     val json = Json { ignoreUnknownKeys = true }
     val token = MutableStateFlow<String?>(null)
+    val updates = MutableStateFlow<List<Update>?>(null)
+    suspend fun loadUpdates() { updates.value = call<UpdateList>("get_updates").updates }
 
     fun start(context: Context) { app = context; token.value = prefs.getString("token", null); Basket.start() }
 

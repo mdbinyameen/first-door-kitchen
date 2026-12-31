@@ -84,7 +84,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Title(k.name)
             when (k.status) {
                 "pending" -> Text("We're checking your documents. You can add dishes while you wait.")
-                "suspended" -> Text("Your kitchen is suspended. Check your updates in Account.")
+                "suspended" -> Text("Your kitchen is suspended. Check your notifications.")
                 "draft" -> { Text("Your kitchen isn't live yet. Send your documents to start selling."); Button({ form = "documents" }) { Text("Send documents") } }
             }
             if (k.status == "live") {

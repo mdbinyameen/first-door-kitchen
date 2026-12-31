@@ -74,7 +74,7 @@ struct SellerView: View {
                     }
                 }
             }
-            .navigationTitle(kitchen?.name ?? "My kitchen")
+            .navigationTitle(kitchen?.name ?? "My kitchen").topIcons()
             .task { while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(15)) } }
             .refreshable { await load() }
             .sheet(item: $sheet, onDismiss: { Task { await load() } }) {
@@ -144,7 +144,7 @@ private struct StatusNote: View {
     var body: some View {
         switch status {
         case "pending": Text("We're checking your documents. You can add dishes while you wait.")
-        case "suspended": Text("Your kitchen is suspended. Check your updates in Account.")
+        case "suspended": Text("Your kitchen is suspended. Check your notifications.")
         default:
             Text("Your kitchen isn't live yet. Send your documents to start selling.")
             Button("Send documents", action: open)

@@ -14,14 +14,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -64,6 +67,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object Orders
 @Serializable data object Selling
 @Serializable data object Account
+@Serializable data object Notifications
 @Serializable data class KitchenPage(val id: String)
 @Serializable data object BasketPage
 @Serializable data class OrderPage(val id: String)
@@ -81,7 +85,24 @@ class MainActivity : ComponentActivity() {
     val nav = rememberNavController()
     val here by nav.currentBackStackEntryAsState()
     val shopping = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(KitchenPage::class) } == true
-    Scaffold(bottomBar = {
+    val token by Session.token.collectAsStateWithLifecycle()
+    val updates by Session.updates.collectAsStateWithLifecycle()
+    val waiting = if (token == null) 0 else updates.orEmpty().count { it.state == "todo" }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(token) {
+        Session.updates.value = null
+        // Remote push replaces this repeat once a Firebase key exists.
+        if (token != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { try { Session.loadUpdates() } catch (_: ApiException) {}; delay(30_000) } }
+    }
+    val onTab = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(Orders::class) || it.hasRoute(Selling::class) } == true
+    Scaffold(topBar = {
+        if (onTab) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp), Arrangement.End) {
+            IconButton({ nav.navigate(Notifications) { launchSingleTop = true } }) {
+                BadgedBox({ if (waiting > 0) Badge { Text("$waiting") } }) { Icon(painterResource(R.drawable.ic_notifications), if (waiting > 0) "Notifications, $waiting to do" else "Notifications") }
+            }
+            IconButton({ nav.navigate(Account) { launchSingleTop = true } }) { Icon(painterResource(R.drawable.ic_person), "Account") }
+        }
+    }, bottomBar = {
         Column {
         Basket.current?.takeIf { shopping }?.let { basket ->
             Button({ nav.navigate(BasketPage) }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 52.dp)) {
@@ -90,7 +111,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         NavigationBar {
-            listOf(Triple(Nearby, "Nearby", R.drawable.ic_restaurant), Triple(Orders, "Orders", R.drawable.ic_receipt_long), Triple(Selling, "My kitchen", R.drawable.ic_skillet), Triple(Account, "Account", R.drawable.ic_person)).forEach { (route, label, icon) ->
+            listOf(Triple(Nearby, "Nearby", R.drawable.ic_restaurant), Triple(Orders, "Orders", R.drawable.ic_receipt_long), Triple(Selling, "My kitchen", R.drawable.ic_skillet)).forEach { (route, label, icon) ->
                 val selected = here?.destination?.hasRoute(route::class) == true
                 NavigationBarItem(selected, {
                     nav.navigate(route) { popUpTo(nav.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true; restoreState = true }
@@ -107,7 +128,8 @@ class MainActivity : ComponentActivity() {
             composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) { nav.navigate(BasketPage) } }
             composable<Selling> { SignedIn("Sell from your kitchen") { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }
             composable<SellerOrderPage> { entry -> SellerOrderScreen(entry.toRoute<SellerOrderPage>().id) }
-            composable<Account> { SignedIn("Your account") { AccountScreen { u ->
+            composable<Account> { SignedIn("Your account") { AccountScreen() } }
+            composable<Notifications> { SignedIn("Your notifications") { NotificationsScreen { u ->
                 when (u.opens) {
                     "order" -> nav.navigate(OrderPage(u.orderId!!))
                     "kitchenOrder" -> nav.navigate(SellerOrderPage(u.orderId!!))
@@ -166,20 +188,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun AccountScreen(onOpen: (Update) -> Unit) {
-    var updates by remember { mutableStateOf<List<Update>?>(null) }
+@Composable private fun NotificationsScreen(onOpen: (Update) -> Unit) {
+    val updates by Session.updates.collectAsStateWithLifecycle()
     var all by rememberSaveable { mutableStateOf(false) }
-    var deleting by rememberSaveable { mutableStateOf(false) }
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    Refresh(everySeconds = 15) { updates = Session.call<UpdateList>("get_updates").updates }
+    Refresh(everySeconds = 15) { Session.loadUpdates() }
     val list = updates ?: return Waiting()
     val todo = list.filter { it.state == "todo" }
     val doing = list.filter { it.state == "doing" }
     val past = list - todo.toSet() - doing.toSet()
     Page {
         item {
-            Title("Account")
+            Title("Notifications")
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(10.dp)) {
                 Tally("todo", todo.size, "To do", Modifier.weight(1f)); Tally("doing", doing.size, "In progress", Modifier.weight(1f))
                 Tally("done", past.count { it.state == "done" }, "Done", Modifier.weight(1f))
@@ -192,8 +211,16 @@ class MainActivity : ComponentActivity() {
             item { Heading("Earlier") }; items(shown.size, { shown[it].id }) { UpdateRow(shown[it], onOpen) }
             if (past.size > shown.size) item { TextButton({ all = true }) { Text("Show all ${past.size}") } }
         }
+    }
+}
+
+@Composable private fun AccountScreen() {
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    Page {
         item {
-            HorizontalDivider(Modifier.padding(top = 24.dp, bottom = 8.dp))
+            Title("Account")
             TextButton({ Session.signOut() }) { Icon(painterResource(R.drawable.ic_logout), null); Text("Sign out", Modifier.padding(start = 12.dp)) }
             TextButton({ deleting = !deleting }) { Icon(painterResource(R.drawable.ic_delete), null); Text("Delete account", Modifier.padding(start = 12.dp)) }
             if (deleting) {
