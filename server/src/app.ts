@@ -7,12 +7,14 @@ import { toNodeHandler } from '@modelcontextprotocol/node'
 import * as z from 'zod/v4'
 import { ActionError, actions, orderForPayment, payOrder, runAction, type Context, type Scope, type User } from './actions.ts'
 import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue, signIn, signUp, userFor } from './auth.ts'
+import { paymentEvent, startPayment } from './billing.ts'
+import type { Payments } from './stripe.ts'
 import { writeDraft as askClaude } from './ai.ts'
 import type { Db } from './db.ts'
 import { readPhoto } from './photo.ts'
 
 const compress = promisify(gzip)
-type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft'] }
+type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; payments?: Payments }
 
 async function lookUpPostcode(postcode: string) {
   const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(postcode.trim())}`, { signal: AbortSignal.timeout(8000) })
@@ -57,8 +59,8 @@ async function readBody(req: IncomingMessage, limit = 200_000) {
   throw new ActionError('Send a JSON object.')
 }
 
-export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude }: Options) {
-  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, user })
+export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, payments }: Options) {
+  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, payments, user })
   const resourceUrl = `${baseUrl}/.well-known/oauth-protected-resource`
 
   const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
@@ -201,10 +203,27 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       })
     }
 
+    if (post && path === '/stripe/webhook' && payments) {
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of req) { if ((size += chunk.length) > 1_000_000) throw new ActionError('Request is too large.', 413); chunks.push(chunk) }
+      const event = await payments.readEvent(Buffer.concat(chunks), String(req.headers['stripe-signature'] ?? ''))
+        .catch(error => { console.error('Stripe event refused:', error); throw new ActionError('Event refused.') })
+      if (event) await paymentEvent(context(), event)
+      return send(res, 200, { received: true })
+    }
+    if (path === '/done') {
+      return send(res, 200, url.searchParams.has('again') ? page('This link has expired', '<p>Go back to the app and open it again.</p>') : page('Finished here', '<p>You can return to the app.</p>'))
+    }
+
     if (path.startsWith('/pay/')) {
       const payToken = path.slice(5)
       let problem = ''
-      if (post) try { await payOrder(context(), payToken) } catch (error) { if (!(error instanceof ActionError)) throw error; problem = error.message }
+      const paysNow = payments && (await orderForPayment(context(), payToken)).payWith === 'online'
+      if (post) try {
+        if (paysNow) return send(res, 303, {}, { location: await startPayment(context(), payToken) })
+        await payOrder(context(), payToken)
+      } catch (error) { if (!(error instanceof ActionError)) throw error; problem = error.message }
       const order = await orderForPayment(context(), payToken)
       const items = order.items.map((i: any) => {
         const listed = (answer: string) => Object.keys(i.allergens).filter(a => i.allergens[a] === answer).join(', ')
@@ -220,7 +239,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
         <p class="warn">Cooked in a home kitchen. Cross-contamination is possible.</p><p><strong>Total ${total}</strong></p>
         ${online ? '' : `<p>Pay ${escape(order.kitchenName)} ${total} ${order.payWith === 'cash' ? 'in cash' : 'by card'} when you get your food.</p>`}
         ${placed ? '<p>The kitchen has your order. You can return to the app.</p>'
-          : order.status === 'awaiting_payment' ? `<form method="post"><button>${online ? 'Pay (test mode, no money taken)' : 'Place order'}</button></form>` : '<p>This order is closed.</p>'}`))
+          : order.status === 'awaiting_payment' ? `<form method="post"><button>${paysNow ? `Pay ${total}` : online ? 'Pay (test mode, no money taken)' : 'Place order'}</button></form>` : '<p>This order is closed.</p>'}`))
     }
 
     if (post && path.startsWith('/auth/')) {
@@ -239,7 +258,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
     throw new ActionError('Not found.', 404)
   }
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     route(req, res).catch(error => {
       if (!(error instanceof ActionError)) console.error(error)
       const status = error instanceof ActionError ? error.status : 500
@@ -248,4 +267,5 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       send(res, status, /^\/(oauth\/authorize|pay)/.test(req.url!) ? page('This did not work', `<p>${escape(message)}</p>`) : { error: message })
     })
   })
+  return Object.assign(server, { context })
 }

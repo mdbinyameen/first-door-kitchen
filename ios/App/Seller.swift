@@ -43,6 +43,7 @@ struct SellerView: View {
                         }
                         Button("Add a dish", systemImage: "plus") { sheet = .dish(nil) }
                     }
+                    if kitchen.testMode == false { GettingPaid(kitchen: kitchen, problem: $problem) }
                     Section("Totals") {
                         LabeledContent("Completed orders", value: "\(kitchen.orderCount ?? 0)")
                         LabeledContent("Sales", value: pounds(kitchen.salesPence ?? 0))
@@ -50,7 +51,7 @@ struct SellerView: View {
                         if let free = kitchen.freeOrdersLeft, free > 0 { LabeledContent("Orders left without commission", value: "\(free)") }
                         if let owed = kitchen.owedPence, owed > 0 {
                             LabeledContent("Commission you owe", value: pounds(owed))
-                            if owed >= kitchen.owedLimitPence ?? .max { Text("Cash and card orders are paused until this is paid. Online orders still work.") }
+                            if owed >= kitchen.owedLimitPence ?? .max || kitchen.commissionOverdue == true { Text("Cash and card orders are paused until this is paid. Online orders still work.") }
                         }
                         if kitchen.status == "live" { Button("Send a last call") { calling = true } }
                         Button("Kitchen settings") { sheet = .settings }
@@ -89,6 +90,40 @@ struct SellerView: View {
         } catch let error as ApiError where error.message.contains("no kitchen yet") { kitchen = nil }
         catch { if !loaded && !Task.isCancelled { problem = error.localizedDescription } }
         loaded = true
+    }
+}
+
+/// Bank and card details are typed on Stripe's own pages, never in the app.
+private struct GettingPaid: View {
+    @Environment(Session.self) private var session
+    @Environment(\.openURL) private var openURL
+    let kitchen: Kitchen
+    @Binding var problem: String?
+    var body: some View {
+        Section("Getting paid") {
+            if kitchen.accepts.contains("online") {
+                Label(kitchen.onlinePaymentsReady == true ? "Online payments are on" : "Online payments are off", systemImage: kitchen.onlinePaymentsReady == true ? "checkmark.circle.fill" : "building.columns")
+                if kitchen.onlinePaymentsReady != true { open("Connect your bank", "set_up_online_payments") }
+            }
+            if kitchen.accepts.contains(where: { $0 != "online" }) {
+                Label(kitchen.commissionCardSaved == true ? "Commission card saved" : "Save a card to take cash", systemImage: kitchen.commissionCardSaved == true ? "checkmark.circle.fill" : "creditcard")
+                open(kitchen.commissionCardSaved == true ? "Change card" : "Save a card", "save_commission_card")
+            }
+            if let owed = kitchen.owedPence, owed >= 30 { open("Pay \(pounds(owed)) commission now", "pay_commission") }
+            ForEach(kitchen.invoices ?? [], id: \.month) { invoice in
+                LabeledContent {
+                    Text(pounds(invoice.pence))
+                } label: {
+                    Text("\(invoice.monthName) invoice")
+                    if invoice.status == "paid" { Text("Paid") }
+                    else if kitchen.commissionOverdue == true { Text("Overdue") }
+                    else { Text("Due \(invoice.chargeDate.formatted(.dateTime.day().month()))") }
+                }
+            }
+        }
+    }
+    private func open(_ title: String, _ action: String) -> some View {
+        ActionButton(title: title, problem: $problem) { let link: Link = try await session.call(action); openURL(link.url) }
     }
 }
 

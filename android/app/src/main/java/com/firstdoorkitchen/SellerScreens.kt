@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -121,13 +122,37 @@ private fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainString
                 Act("Send to followers", enabled = message.isNotBlank()) { Session.run("send_last_call", "message" to message); message = "" }
                 Quiet("You can send one every 24 hours.")
             }
+            if (!k.testMode) GettingPaid(k)
             Heading("Totals")
             Line("Completed orders", "${k.orderCount}"); Line("Sales", pounds(k.salesPence)); Line("Followers", "${k.followerCount}")
             if (k.freeOrdersLeft > 0) Line("Orders left without commission", "${k.freeOrdersLeft}")
             if (k.owedPence > 0) Line("Commission you owe", pounds(k.owedPence))
-            if (k.owedPence >= k.owedLimitPence) Text("Cash and card orders are paused until this is paid. Online orders still work.")
+            if (k.owedPence >= k.owedLimitPence || k.commissionOverdue) Text("Cash and card orders are paused until this is paid. Online orders still work.")
             TextButton({ form = "settings" }) { Text("Kitchen settings") }
         }
+    }
+}
+
+/** Bank and card details are typed on Stripe's own pages, never in the app. */
+@Composable private fun GettingPaid(k: Kitchen) {
+    val context = LocalContext.current
+    @Composable fun Open(label: String, action: String) = Act(label, Modifier.padding(bottom = 8.dp), quiet = true) { context.openPage(Session.call<Link>(action).url) }
+    @Composable fun Step(done: Boolean, @DrawableRes icon: Int, text: String) = Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Icon(painterResource(if (done) R.drawable.ic_check_circle else icon), null); Text(text)
+    }
+    Heading("Getting paid")
+    if ("online" in k.accepts) {
+        Step(k.onlinePaymentsReady, R.drawable.ic_account_balance, if (k.onlinePaymentsReady) "Online payments are on" else "Online payments are off")
+        if (!k.onlinePaymentsReady) Open("Connect your bank", "set_up_online_payments")
+    }
+    if (k.accepts.any { it != "online" }) {
+        Step(k.commissionCardSaved, R.drawable.ic_credit_card, if (k.commissionCardSaved) "Commission card saved" else "Save a card to take cash")
+        Open(if (k.commissionCardSaved) "Change card" else "Save a card", "save_commission_card")
+    }
+    if (k.owedPence >= 30) Open("Pay ${pounds(k.owedPence)} commission now", "pay_commission")
+    k.invoices.forEach {
+        Line("${it.monthName} invoice", pounds(it.pence))
+        Quiet(if (it.status == "paid") "Paid" else if (k.commissionOverdue) "Overdue" else "Due ${shortDay(it.chargeAt)}")
     }
 }
 

@@ -100,6 +100,18 @@ const schema = `
     UNIQUE (orderId, kind)
   );
   CREATE INDEX IF NOT EXISTS ledgerByKitchen ON ledger(kitchenId, createdAt);
+  ALTER TABLE ledger ADD COLUMN IF NOT EXISTS paymentId TEXT UNIQUE;
+  ALTER TABLE kitchens ADD COLUMN IF NOT EXISTS stripeAccountId TEXT, ADD COLUMN IF NOT EXISTS stripeReady INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS stripeCheckedAt BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS stripeCustomerId TEXT, ADD COLUMN IF NOT EXISTS cardId TEXT, ADD COLUMN IF NOT EXISTS overdue INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS payBy BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS checkoutAt BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS checkoutId TEXT, ADD COLUMN IF NOT EXISTS checkoutUrl TEXT,
+    ADD COLUMN IF NOT EXISTS paymentId TEXT, ADD COLUMN IF NOT EXISTS refundAt BIGINT, ADD COLUMN IF NOT EXISTS refundProblem TEXT;
+  CREATE INDEX IF NOT EXISTS ordersToRefund ON orders(refundAt) WHERE refundAt IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS invoices (
+    kitchenId TEXT NOT NULL REFERENCES kitchens(id), month TEXT NOT NULL, pence INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+    chargeAt BIGINT NOT NULL, tryAt BIGINT, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kitchenId, month)
+  );
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {

@@ -69,7 +69,8 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private fun Context.pay(order: Order) { order.paymentUrl?.let { CustomTabsIntent.Builder().build().launchUrl(this, it.toUri()) } }
+fun Context.openPage(url: String) = CustomTabsIntent.Builder().build().launchUrl(this, url.toUri())
+private fun Context.pay(order: Order) { order.paymentUrl?.let { openPage(it) } }
 private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val place = "geo:$lat,$lng?q=$lat,$lng(${android.net.Uri.encode(label)})".toUri()
     try { startActivity(Intent(Intent.ACTION_VIEW, place)) }
