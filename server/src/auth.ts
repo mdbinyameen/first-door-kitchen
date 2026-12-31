@@ -89,6 +89,7 @@ export async function resetPassword(db: Db, token: string, password: unknown) {
     if (!link) throw new ActionError('This link has expired or was already used. Ask us for a new one.', 410)
     await db.run('UPDATE users SET password = ? WHERE id = ?', stored, link.userId)
     await db.run('DELETE FROM tokens WHERE userId = ?', link.userId)
+    await db.run('DELETE FROM devices WHERE userId = ?', link.userId)
     await db.run('DELETE FROM signInFailures WHERE email = (SELECT email FROM users WHERE id = ?)', link.userId)
   })
 }
@@ -104,6 +105,7 @@ export async function deleteAccount(db: Db, input: Record<string, unknown>) {
       WHERE (buyerId = ? OR ownerId = ?) AND orders.status IN ('placed', 'accepted', 'cooking', 'ready', 'out_for_delivery')`, id, id)
     if (open) throw new ActionError('Finish or cancel your open orders first.', 409)
     await db.run('DELETE FROM tokens WHERE userId = ?', id)
+    await db.run('DELETE FROM devices WHERE userId = ?', id)
     await db.run('DELETE FROM follows WHERE userId = ? OR kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id, id)
     await db.run('DELETE FROM notifications WHERE userId = ?', id)
     await db.run('DELETE FROM drafts WHERE userId = ?', id)

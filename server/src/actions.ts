@@ -3,6 +3,7 @@ import * as z from 'zod/v4'
 import type { Bill, Draft, RecipeDraft } from './ai.ts'
 import type { FoodBusiness } from './checks.ts'
 import type { Db, Row } from './db.ts'
+import type { Push } from './push.ts'
 import type { Payments } from './stripe.ts'
 import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
 import { isLow, stockRows, useStock } from './stock.ts'
@@ -26,6 +27,8 @@ export type Context = {
   payments?: Payments
   /** Pretend orders only: kitchens open without documents. */
   trial?: boolean
+  /** Missing means alerts appear only inside the app. */
+  push?: Push
 }
 export class ActionError extends Error {
   status: number

@@ -12,3 +12,4 @@ ios/*.xcodeproj/
 .kotlin/
 ios/App/Info.plist
 .env
+android/app/google-services.json

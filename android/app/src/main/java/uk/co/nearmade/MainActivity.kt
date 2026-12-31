@@ -1,9 +1,14 @@
 package uk.co.nearmade
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -76,15 +82,20 @@ import kotlinx.serialization.Serializable
 @Serializable data class SellerOrderPage(val id: String)
 
 class MainActivity : ComponentActivity() {
+    private var fromAlert by mutableStateOf(false)
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); fromAlert = intent.action == Alerts.OPEN }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { NearmadeTheme { Main() } }
+        if (savedInstanceState == null) fromAlert = intent.action == Alerts.OPEN
+        setContent { NearmadeTheme { Main(fromAlert) { fromAlert = false } } }
     }
 }
 
-@Composable private fun Main() {
+@Composable private fun Main(fromAlert: Boolean, onAlertShown: () -> Unit) {
     val nav = rememberNavController()
+    val context = LocalContext.current
+    val askForAlerts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val here by nav.currentBackStackEntryAsState()
     val shopping = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(KitchenPage::class) } == true
     val token by Session.token.collectAsStateWithLifecycle()
@@ -93,9 +104,11 @@ class MainActivity : ComponentActivity() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(token) {
         Session.updates.value = null
-        // Remote push replaces this repeat once a Firebase key exists.
+        if (token != null && Alerts.start(context) && Build.VERSION.SDK_INT >= 33) askForAlerts.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // Keeps the list fresh while it is on screen. Alerts cover the rest of the time.
         if (token != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { try { Session.loadUpdates() } catch (_: ApiException) {}; delay(30_000) } }
     }
+    LaunchedEffect(fromAlert) { if (fromAlert) { nav.navigate(Notifications) { launchSingleTop = true }; onAlertShown() } }
     val onTab = here?.destination?.let { it.hasRoute(Nearby::class) || it.hasRoute(Orders::class) || it.hasRoute(Selling::class) } == true
     Scaffold(topBar = {
         if (onTab) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp), Arrangement.End) {
@@ -149,7 +162,6 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Loads now and then every [everySeconds] while the screen is visible.
- * Remote push replaces the repeat once a Firebase key exists.
  */
 @Composable fun Refresh(vararg keys: Any?, everySeconds: Int? = null, load: suspend () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle

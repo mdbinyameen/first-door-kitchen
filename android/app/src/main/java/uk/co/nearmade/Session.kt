@@ -53,14 +53,16 @@ object Session {
         keep(result.getValue("token").jsonPrimitive.content)
     }
     suspend fun deleteAccount(email: String, password: String) { send("auth/delete-account", "email" to email, "password" to password); signOut() }
-    fun signOut() = keep(null)
+    fun signOut() { keep(null); Alerts.stop(app) }
     private fun keep(value: String?) { prefs.edit { putString("token", value) }; token.value = value }
 
     suspend inline fun <reified T> call(action: String, vararg input: Pair<String, Any?>): T = json.decodeFromString(send("api/$action", *input))
     suspend fun run(action: String, vararg input: Pair<String, Any?>) { send("api/$action", *input) }
 
+    suspend fun saveDevice(device: String) { send("auth/device", "device" to device) }
+
     @PublishedApi internal suspend fun send(path: String, vararg input: Pair<String, Any?>): String = withContext(Dispatchers.IO) {
-        val signedIn = path.startsWith("api/")
+        val signedIn = path.startsWith("api/") || path == "auth/device"
         val connection = URL("${BuildConfig.API_URL}/$path").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
