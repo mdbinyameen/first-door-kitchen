@@ -152,7 +152,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
         let base = Bundle.main.object(forInfoDictionaryKey: "FDKApiURL") as! String
         var request = URLRequest(url: URL(string: base)!.appending(path: path))
         request.httpMethod = "POST"
-        request.timeoutInterval = path == "api/draft_dish" ? 100 : 20
+        request.timeoutInterval = path.hasPrefix("api/draft_") ? 100 : 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token, path.hasPrefix("api/") { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

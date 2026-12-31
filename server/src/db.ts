@@ -115,6 +115,16 @@ const schema = `
     kitchenId TEXT NOT NULL REFERENCES kitchens(id), month TEXT NOT NULL, pence INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open',
     chargeAt BIGINT NOT NULL, tryAt BIGINT, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kitchenId, month)
   );
+  CREATE TABLE IF NOT EXISTS stock (
+    id TEXT PRIMARY KEY, kitchenId TEXT NOT NULL REFERENCES kitchens(id), name TEXT NOT NULL, unit TEXT NOT NULL,
+    amount DOUBLE PRECISION NOT NULL, lowAt DOUBLE PRECISION NOT NULL DEFAULT 0, pricePence INTEGER, priceAmount DOUBLE PRECISION
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS stockByName ON stock(kitchenId, lower(name));
+  ALTER TABLE dishes ADD COLUMN IF NOT EXISTS recipePortions INTEGER;
+  CREATE TABLE IF NOT EXISTS recipeItems (
+    dishId TEXT NOT NULL REFERENCES dishes(id), stockId TEXT NOT NULL REFERENCES stock(id), amount DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (dishId, stockId)
+  );
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {

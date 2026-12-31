@@ -49,6 +49,7 @@ struct SellerView: View {
                             .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
                         }
                         Button("Add a dish", systemImage: "plus") { sheet = .dish(nil) }
+                        NavigationLink { PantryView() } label: { Label("Stock and recipes", systemImage: "carrot") }
                     }
                     if kitchen.testMode == false { GettingPaid(kitchen: kitchen, problem: $problem) }
                     Section("Totals") {
@@ -233,7 +234,7 @@ struct FormSheet<Content: View>: View {
     }
 }
 
-private func pence(_ pounds: Double) -> Int { Int((pounds * 100).rounded()) }
+func pence(_ pounds: Double) -> Int { Int((pounds * 100).rounded()) }
 
 struct KitchenForm: View {
     @Environment(Session.self) private var session
