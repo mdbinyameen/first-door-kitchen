@@ -71,7 +71,7 @@ struct SellerView: View {
                     }
                 } else if loaded {
                     Section {
-                        Text("Cook at home? Sell to people nearby.").font(.title2.bold())
+                        Text("Cook at home? Sell to people nearby.").font(.heading(22, .title2))
                         Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.")
                         Button("Set up my kitchen") { sheet = .settings }.mainButton()
                     }
@@ -111,7 +111,7 @@ private struct NewOrder: View {
     let order: Order
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("New order").font(.title2.weight(.heavy))
+            Text("New order").font(.heading(22, .title2))
             Text(order.answerTime.map { "Answer by \($0)" } ?? "Needs your answer").fontWeight(.medium)
             ForEach(order.items.indices, id: \.self) { Text("\(order.items[$0].quantity) × \(order.items[$0].name)").font(.headline) }
             Text("\(order.time). \(pounds(order.totalPence))")

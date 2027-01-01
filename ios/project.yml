@@ -27,6 +27,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NearmadeApiURL: $(NEARMADE_API_URL)
         UILaunchScreen: {}
+        UIAppFonts: [BricolageGrotesque.ttf]
         UIBackgroundModes: [location]
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         NSCameraUsageDescription: Takes photos of your dishes and your kitchen.

@@ -52,7 +52,7 @@ struct OrderView: View {
                     HStack(spacing: 16) {
                         FoodPicture(url: order.kitchenPhotoUrl).frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(order.statusText).font(.title.bold())
+                            Text(order.statusText).font(.heading(28, .title))
                             Text(order.kitchenName)
                             Text(order.time)
                             if let time = order.answerTime { Text("Answer due by \(time). No answer cancels the order\(order.payment == "paid" ? " and refunds you" : "").").foregroundStyle(.secondary) }

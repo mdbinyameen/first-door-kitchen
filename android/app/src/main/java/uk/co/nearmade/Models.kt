@@ -77,7 +77,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
 @Serializable data class Link(val url: String)
 
 @Serializable data class Kitchen(
-    val id: String, val name: String, val about: String, val cuisine: String, val area: String, val distanceKm: Double? = null,
+    val id: String, val name: String, val about: String, val cuisine: String, val area: String, val approximateLocation: Point? = null, val distanceKm: Double? = null,
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
     val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,

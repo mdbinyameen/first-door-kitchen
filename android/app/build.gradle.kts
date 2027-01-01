@@ -10,6 +10,8 @@ if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google
 
 val version = providers.gradleProperty("nearmadeVersion").getOrElse("0.1.0")
 val apiUrl = providers.gradleProperty("nearmadeApiUrl")
+// The Google map needs this key. Without it, Nearby shows only the list.
+val mapsKey = providers.gradleProperty("nearmadeMapsKey").getOrElse("")
 val keystore = providers.environmentVariable("NEARMADE_KEYSTORE")
 
 android {
@@ -26,7 +28,10 @@ android {
             major * 1_000_000 + minor * 1_000 + patch
         }
         buildConfigField("String", "API_URL", "\"${apiUrl.getOrElse("http://localhost:8420")}\"")
+        buildConfigField("boolean", "HAS_MAP", "${mapsKey.isNotEmpty()}")
+        manifestPlaceholders["mapsKey"] = mapsKey
     }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true; buildConfig = true }
     signingConfigs {
         if (keystore.isPresent) create("upload") {
@@ -63,6 +68,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.maps.android:maps-compose:10.1.0")
     implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("androidx.appfunctions:appfunctions:1.0.0")
     ksp("androidx.appfunctions:appfunctions-compiler:1.0.0")

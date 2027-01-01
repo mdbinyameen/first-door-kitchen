@@ -88,6 +88,14 @@ With an email service, new accounts confirm their address before their first ord
 1. Create a [Resend](https://resend.com) account, add your domain with its Ireland region, and add the DNS records it shows.
 2. Set `EMAIL_API_KEY` and `EMAIL_FROM`, such as `Nearmade <hello@your-domain>`, on the server. **The key is secret.**
 
+### Map on Android
+
+The list and map switch appears when the app is built with a Google Maps key. iPhone uses Apple Maps and needs none.
+
+1. In Google Cloud, turn on **Maps SDK for Android** and create an API key.
+2. Limit the key to that one API, and to the app's ID with the SHA-1 of your upload key and of Google Play's signing key. It ships inside the app, so this is what protects it.
+3. Build with `-PnearmadeMapsKey=<key>`. For releases, run `gh secret set NEARMADE_MAPS_KEY`.
+
 ### Private trial
 
 Set `NEARMADE_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `NEARMADE_DEMO`: the server refuses to start with either.
@@ -160,7 +168,7 @@ gh variable set NEARMADE_API_URL --body https://your-server
 - Android alerts need the Firebase settings in [Order alerts](#order-alerts). iPhone alerts are not built: they need an Apple developer account.
 - Nobody reads uploaded certificates unless a kitchen needs staff, and the public list does not prove that the seller is the business they name. A dishonest seller could type another business's name. Look at `get_kitchen_document` now and then.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.
-- Email addresses are not verified. Password reset links are made by staff, because the server cannot send email yet.
+- Email checks and "Forgot password?" need the [Email](#email) settings. They have been tested against a stand-in, not a real email service yet.
 - Reports to HMRC, terms, a privacy policy and platform liability need professional advice.
 
 ## Copyright
