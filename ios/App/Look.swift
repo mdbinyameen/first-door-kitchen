@@ -53,6 +53,8 @@ struct ActionButton: View {
 
     var body: some View {
         Button(role: role) {
+            // A second tap can land before the button greys out.
+            guard !busy else { return }
             busy = true
             Task {
                 do { try await work(); done += 1 } catch is CancellationError {} catch { failed += 1; problem = error.localizedDescription }

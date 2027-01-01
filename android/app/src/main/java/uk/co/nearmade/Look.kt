@@ -181,8 +181,11 @@ val wide = RoundedCornerShape(16.dp)
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val press: () -> Unit = {
-        busy = true
-        scope.launch { try { work(); touch.performHapticFeedback(HapticFeedbackType.Confirm) } catch (e: ApiException) { touch.performHapticFeedback(HapticFeedbackType.Reject); problem = e.message } finally { busy = false } }
+        // A second tap can land before the button greys out.
+        if (!busy) {
+            busy = true
+            scope.launch { try { work(); touch.performHapticFeedback(HapticFeedbackType.Confirm) } catch (e: ApiException) { touch.performHapticFeedback(HapticFeedbackType.Reject); problem = e.message } finally { busy = false } }
+        }
     }
     val content: @Composable RowScope.() -> Unit = { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else { Text(label, if (amount == null) Modifier else Modifier.weight(1f)); amount?.let { Text(it, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } } }
     val sized = modifier.fillMaxWidth().heightIn(min = 48.dp)
