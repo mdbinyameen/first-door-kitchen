@@ -64,6 +64,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val id: String, val name: String, val description: String, val pricePence: Int, val ingredients: String,
     val allergens: Map<String, String>, val allergenDetail: String, val portionsPerDay: Int, val active: Boolean,
     val photoUrl: String? = null, val smallPhotoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(), val bag: Bag? = null,
+    val soldOutToday: Boolean = false, val availableFromDay: String? = null,
 ) {
     val most: Int get() = bag?.left ?: portionsPerDay
     val dietText: String get() = diets.filterNot { it == "vegetarian" && "vegan" in diets }.joinToString().capital()
@@ -81,7 +82,7 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val openDays: List<Int>, val openFrom: String, val openTo: String, val noticeHours: Int,
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
     val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,
-    val paused: Boolean = false, val hygieneRating: String? = null, val documentsProvided: Boolean = false, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
+    val paused: Boolean = false, val pausedUntilDay: String? = null, val hygieneRating: String? = null, val documentsProvided: Boolean = false, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
     // Only sent to the kitchen's owner.
     val status: String? = null, val address: String? = null, val postcode: String? = null,
     val documentsExpire: String? = null, val registeredName: String = "", val waitingFor: List<String> = emptyList(), val documents: List<String> = emptyList(),
@@ -166,3 +167,41 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
 @Serializable data class KitchenList(val kitchens: List<Kitchen>, val nextOffset: Int? = null)
 @Serializable data class OrderList(val orders: List<Order>)
 @Serializable data class UpdateList(val updates: List<Update>)
+
+/** Ready-now food is always for pickup today. */
+internal enum class SearchMode { Any, Ready, Delivery;
+    fun toggle(choice: SearchMode) = if (this == choice) Any else choice
+}
+
+internal fun Kitchen.slotFor(day: String?, now: ZonedDateTime = ZonedDateTime.now(ukTime)): ZonedDateTime? {
+    val first = firstSlot(now) ?: return null
+    val date = day?.let(LocalDate::parse) ?: return first
+    return if (date > first.toLocalDate() && date.dayOfWeek.value % 7 in openDays)
+        date.atTime(LocalTime.parse(openFrom)).atZone(ukTime) else first
+}
+
+internal val Order.dueDay: LocalDate get() = Instant.parse(dueAt).atZone(ukTime).toLocalDate()
+internal fun List<Order>.byUrgency() = sortedWith(compareBy<Order> { it.status != "placed" }
+    .thenBy { Instant.parse(it.answerBy ?: it.dueAt) })
+
+/** Only confirmed food still to cook. Keep different dishes with the same name separate. */
+internal fun List<Order>.prepTotals() = filter { it.status == "accepted" || it.status == "cooking" }
+    .flatMap { it.items }.groupBy { it.dishId to it.name }.map { (dish, items) -> dish.second to items.sumOf { it.quantity } }
+
+internal fun Dish.duplicateDraft() = copy(id = "", name = "", photoUrl = null, smallPhotoUrl = null,
+    allergens = emptyMap(), allergenDetail = "", soldOutToday = false, availableFromDay = null)
+
+/** Use the food and allergen snapshot at purchase. Never export buyer details or allergy notes. */
+internal fun Order.packingLabel(): String = buildString {
+    appendLine("$kitchenName · #${id.take(8)}")
+    appendLine("${fulfilment.capital()} · $time")
+    for (item in items) {
+        appendLine("${item.quantity} × ${item.name}")
+        appendLine(allergenSummary(item.allergens, item.allergenDetail))
+    }
+}.trimEnd()
+
+internal fun List<Order>.weekAhead(start: LocalDate) = (0L..6L).map { offset ->
+    val day = start.plusDays(offset)
+    day to filter { it.isOpen && it.dueDay == day }
+}

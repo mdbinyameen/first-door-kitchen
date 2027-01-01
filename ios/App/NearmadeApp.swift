@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main struct NearmadeApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session = Session.shared
     var body: some Scene {
         WindowGroup {
@@ -10,9 +11,11 @@ import SwiftUI
                 Tab("My kitchen", systemImage: "frying.pan", value: "kitchen") { SignedIn("Sell from your kitchen") { SellerView() } }
             }
             .tint(.beetroot)
+            .sheet(isPresented: $session.openInbox) { SignedIn("Your notifications") { NotificationsView() } }
             .environment(session)
             .task(id: session.token) {
-                // Remote push replaces this repeat once an Apple key exists.
+                await AppDelegate.configureAlerts()
+                // Keep the in-app inbox current even when notifications are off.
                 while !Task.isCancelled && session.signedIn { try? await session.loadUpdates(); try? await Task.sleep(for: .seconds(30)) }
             }
         }
@@ -35,6 +38,8 @@ struct SignInForm: View {
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
+    @State private var needsCode = false
+    @State private var otp = ""
     @State private var sentTo: String?
     @State private var problem: String?
 
@@ -45,15 +50,24 @@ struct SignInForm: View {
                 if isNew { TextField("Name", text: $name).textContentType(.name) }
                 TextField("Email", text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Password", text: $password).textContentType(isNew ? .newPassword : .password)
+                if !isNew && needsCode { TextField("Authenticator code", text: $otp).keyboardType(.numberPad).textContentType(.oneTimeCode) }
             } footer: { if isNew { Text("Use at least 10 characters.") } }
             ActionButton(title: isNew ? "Create account" : "Sign in", problem: $problem) {
-                try await session.signIn(email: email, password: password, name: isNew ? name : nil)
+                do { try await session.signIn(email: email, password: password, name: isNew ? name : nil, otp: !isNew && needsCode ? otp : nil) }
+                catch {
+                    if !isNew && error.localizedDescription.localizedCaseInsensitiveContains("authenticator") {
+                        otp = ""
+                        if !needsCode { needsCode = true; return }
+                    }
+                    throw error
+                }
             }.disabled(email.isEmpty || password.isEmpty || (isNew && name.isEmpty))
+            if isNew { Section { PolicyLinks() } }
             if !isNew {
                 Section { ActionButton(title: "Forgot password?", problem: $problem) { try await session.forgotPassword(email: email); sentTo = email }.disabled(email.isEmpty) }
                     footer: { if let sentTo { Text("If \(sentTo) has an account, we sent a link to choose a new password. Check your spam folder too.") } }
             }
-        }.onPeach().failure($problem)
+        }.onPeach().failure($problem).onChange(of: email) { needsCode = false; otp = "" }
     }
 }
 
@@ -87,13 +101,17 @@ struct AccountView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
     @State private var deleting = false
+    @State private var deleteCode = ""
     @State private var email = ""
     @State private var password = ""
 
     var body: some View {
         NavigationStack {
             List {
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { session.signOut(); dismiss() }
+                Section { PolicyLinks() }
+                NavigationLink("Two-step sign-in") { AuthenticatorForm() }
+                ActionButton(title: "Sign out", problem: $problem) { try await session.endSession(everywhere: false); dismiss() }
+                ActionButton(title: "Sign out everywhere", problem: $problem) { try await session.endSession(everywhere: true); dismiss() }
                 Button("Delete account", systemImage: "trash", role: .destructive) { deleting = true }
             }.onPeach()
             .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
@@ -101,8 +119,9 @@ struct AccountView: View {
             .alert("Delete your account?", isPresented: $deleting) {
                 TextField("Email", text: $email).textInputAutocapitalization(.never)
                 SecureField("Password", text: $password)
+                TextField("Authenticator code, if enabled", text: $deleteCode).keyboardType(.numberPad)
                 Button("Delete account", role: .destructive) {
-                    Task { do { try await session.deleteAccount(email: email, password: password); dismiss() } catch { problem = error.localizedDescription } }
+                    Task { do { try await session.deleteAccount(email: email, password: password, otp: deleteCode); dismiss() } catch { problem = error.localizedDescription } }
                 }
                 Button("Keep account", role: .cancel) {}
             } message: { Text("This removes your details and closes your kitchen if you have one. It can't be undone.") }
@@ -196,16 +215,24 @@ struct NotificationsView: View {
 }
 
 /// Opens one of the kitchen's orders from its id.
-private struct KitchenOrderPage: View {
+struct KitchenOrderPage: View {
     @Environment(Session.self) private var session
     let orderId: String
     @State private var order: Order?
     @State private var problem: String?
     var body: some View {
-        Group { if let order { SellerOrderView(order: order) } else { ProgressView() } }
-            .task {
-                do { let list: OrderList = try await session.call("list_kitchen_orders", ["includeFinished": true]); order = list.orders.first { $0.id == orderId } }
-                catch { problem = error.localizedDescription }
-            }.failure($problem)
+        Group {
+            if let order { SellerOrderView(order: order) }
+            else if let problem {
+                ContentUnavailableView {
+                    Label("Couldn’t open order", systemImage: "bag")
+                } description: { Text(problem) } actions: { Button("Try again") { Task { await load() } } }
+            } else { ProgressView() }
+        }.task { if order == nil { await load() } }
+    }
+    private func load() async {
+        problem = nil
+        do { order = try await session.call("get_kitchen_order", ["orderId": orderId]) }
+        catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 }

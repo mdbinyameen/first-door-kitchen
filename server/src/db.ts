@@ -26,6 +26,13 @@ const schema = `
     name TEXT NOT NULL, isAdmin INTEGER NOT NULL DEFAULT 0
   );
   ALTER TABLE users ADD COLUMN IF NOT EXISTS emailConfirmedAt BIGINT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS mfaSecret TEXT, ADD COLUMN IF NOT EXISTS mfaStep BIGINT;
+  CREATE TABLE IF NOT EXISTS mfaSetup (userId TEXT PRIMARY KEY, secret TEXT NOT NULL, expiresAt BIGINT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS recalls (
+    kitchenId TEXT NOT NULL, incident TEXT NOT NULL, fromDay TEXT NOT NULL, throughDay TEXT NOT NULL,
+    instructions TEXT NOT NULL, createdAt BIGINT NOT NULL, PRIMARY KEY (kitchenId, incident)
+  );
+  CREATE TABLE IF NOT EXISTS staffAudit (staffId TEXT, kitchenId TEXT, event TEXT, createdAt BIGINT);
   CREATE TABLE IF NOT EXISTS signInFailures (email TEXT PRIMARY KEY, count INTEGER NOT NULL, until BIGINT NOT NULL);
   CREATE TABLE IF NOT EXISTS tokens (
     hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
@@ -53,6 +60,7 @@ const schema = `
     ingredients TEXT NOT NULL, allergens TEXT NOT NULL, allergenDetail TEXT NOT NULL,
     portionsPerDay INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
   );
+  ALTER TABLE dishes ADD COLUMN IF NOT EXISTS availableFromDay TEXT;
   CREATE INDEX IF NOT EXISTS dishesByKitchen ON dishes(kitchenId);
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY, buyerId TEXT NOT NULL REFERENCES users(id), kitchenId TEXT NOT NULL REFERENCES kitchens(id),
@@ -62,6 +70,7 @@ const schema = `
     subtotalPence INTEGER NOT NULL, deliveryFeePence INTEGER NOT NULL, totalPence INTEGER NOT NULL,
     reason TEXT, courierLat DOUBLE PRECISION, courierLng DOUBLE PRECISION, courierAt TEXT, createdAt BIGINT NOT NULL
   );
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS allergyConsentAt BIGINT;
   CREATE INDEX IF NOT EXISTS ordersByDay ON orders(kitchenId, dueDay);
   CREATE INDEX IF NOT EXISTS ordersByBuyer ON orders(buyerId, createdAt);
   CREATE TABLE IF NOT EXISTS follows (

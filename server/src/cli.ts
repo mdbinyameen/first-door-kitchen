@@ -39,7 +39,7 @@ Server: ${server} (change with NEARMADE_URL)\n`)
   } else if (command === 'sign-in' || command === 'sign-up') {
     const ask = createInterface({ input: process.stdin, output: process.stdout })
     const answer = async (name: string, label: string) => process.env[name] ?? await ask.question(`${label}: `)
-    const body = { email: await answer('NEARMADE_EMAIL', 'Email'), password: await answer('NEARMADE_PASSWORD', 'Password (shown as you type)'),
+    const body = { otp: process.env.NEARMADE_OTP, email: await answer('NEARMADE_EMAIL', 'Email'), password: await answer('NEARMADE_PASSWORD', 'Password (shown as you type)'),
       ...(command === 'sign-up' && { name: await answer('NEARMADE_NAME', 'Name') }) }
     ask.close()
     const { token } = await call(`/auth/${command}`, body)

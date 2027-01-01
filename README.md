@@ -9,7 +9,7 @@ A UK marketplace for food cooked by registered home kitchens. Buyers order for p
 | `android/` | Android app: Jetpack Compose, AppFunctions for Gemini |
 | `scripts/` | Version numbers and Google Play uploads |
 
-Every feature is one `action(...)` in `server/src`. The API, MCP tools, command line and `openapi.json` come from that list.
+Marketplace features use one `action(...)` in `server/src`. The API, MCP tools, command line and `openapi.json` come from that list.
 
 `CLAUDE.md` has the project rules, and `.claude/skills/nearmade` explains how the app works. Claude Code reads both when you open this folder on any device.
 
@@ -17,7 +17,7 @@ Every feature is one `action(...)` in `server/src`. The API, MCP tools, command 
 
 - **Buyers:** search nearby by food, diet and allergen, order ahead or collect food that is ready now, pay online, by card or in cash, follow a delivery, save favourites, order again, review and report.
 - **Sellers:** menu with photos and allergens, orders with an answer deadline, a Busy button, surprise bags, messages to followers, stock, recipes, party estimates, bills and monthly profit.
-- **Staff:** only the sellers that automatic checks could not clear, plus reports.
+- **Staff:** review every new kitchen and renewal, handle reports and issue food recall notices.
 
 ## Run it
 
@@ -30,16 +30,24 @@ cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 
 Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller), `priya@example.com` (seller). Search near `E17 7JN`.
 
+### Pilot features
+
+- Sellers can share a public menu at `/k/<kitchenId>`. Visitors can browse without an account. Ordering is in the app.
+- Search supports a UK calendar day up to 90 days ahead. The kitchen must be open with enough notice. Checkout still verifies portions, menu changes and exact delivery distance. Ready-now bags are pickup only.
+- Use the seller dashboard for urgent orders, seven-day preparation, past orders, allergen labels, dish duplication and scheduling. Pausing advance orders leaves existing orders and ready-now bags in place. Hide those bags separately before leaving.
+- A buyer adding an optional allergy note must explicitly agree to storage and sharing. Older clients need updating to send `allergyConsent: true` with a note. Do not set this on behalf of a buyer.
+- Account settings include authenticator setup and sign-out everywhere. See [pilot checks and configuration](PILOT.md) before deploying. Privacy, terms and deletion pages are available at `/privacy`, `/terms` and `/delete-account`.
+
 ### Seller checks
 
-`server/src/checks.ts` puts a kitchen live without staff when all of these are true:
+New submissions and renewals require staff approval. `server/src/checks.ts` highlights issues for reviewers. A match alone does not establish who controls a kitchen. In local development only, `NEARMADE_AUTO_APPROVE=1` allows automatic approval when Stripe is absent and these checks pass:
 
 - One business in the public [Food Standards Agency list](https://ratings.food.gov.uk) has the same name and postcode, and no other kitchen uses it. Councils hide home addresses, so the first half of the postcode is enough when the list shows no more.
 - Its rating is 3 or more, Pass, or awaiting inspection.
 - The seller uploaded a hygiene certificate and insurance, and gave an expiry date that has not passed.
 - Stripe has confirmed the seller, when Stripe is set up.
 
-Everything else waits for staff with the reason. Listings are checked again every week, and a rating below 3 pauses the kitchen. Sellers are reminded 30 and 7 days before documents expire. A report of illness or an allergic reaction pauses the kitchen at once if that person had an order there in the last 30 days.
+Listings are checked again every week, and a rating below 3 pauses the kitchen. Sellers are reminded 30 and 7 days before documents expire. A report of illness or an allergic reaction pauses the kitchen at once if that person had an order there in the last 30 days.
 
 Make an account staff with `node src/grant-admin.ts you@example.com`, then use `nearmade list_kitchens_for_review`, `nearmade get_kitchen_document` and `nearmade review_kitchen`.
 
@@ -74,6 +82,8 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 | `PHOTOS_URL` | Optional: the CDN address in front of that bucket. The bucket must then allow public reads |
 
 ### Order alerts
+
+For iPhone, enable Push Notifications for `com.nearmade.app`, refresh the provisioning profile and set the server secrets `APNS_TEAM_ID`, `APNS_KEY_ID` and `APNS_PRIVATE_KEY` (the complete .p8 PEM). Use `APNS_SANDBOX=1` with development builds on a separate test server. TestFlight and App Store builds use production APNs. Regenerate the Xcode project with `xcodegen` and set the HTTPS API URL for release. Alerts contain a generic message. Open the inbox for details.
 
 Alerts reach an Android phone through Firebase, even when the app is closed. Without these settings, they appear only inside the app.
 
@@ -165,11 +175,11 @@ gh variable set NEARMADE_API_URL --body https://your-server
 - Commission is 10% of the food price, set in `server/src/actions.ts`. Each kitchen's first 50 completed orders are free. Commission on online orders is taken by Stripe at payment. Commission on cash and in-person card orders is invoiced on the 1st and charged to the seller's saved card 3 days later.
 - Without Stripe keys, payments are a test page and take no money, and the server refuses to start with `NODE_ENV=production`. See [Payments](#payments). They have been tested against a stand-in, not a real Stripe account yet.
 - Ask an accountant whether the monthly commission invoice needs VAT and your company details. The app only shows the amount.
-- Android alerts need the Firebase settings in [Order alerts](#order-alerts). iPhone alerts are not built: they need an Apple developer account.
-- Nobody reads uploaded certificates unless a kitchen needs staff, and the public list does not prove that the seller is the business they name. A dishonest seller could type another business's name. Look at `get_kitchen_document` now and then.
+- Android alerts need the Firebase settings in [Order alerts](#order-alerts). Test iPhone alerts on a signed device using the matching APNs environment.
+- Verify ownership and both documents before granting approval. Review existing live kitchens manually before inviting buyers.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.
 - Email checks and "Forgot password?" need the [Email](#email) settings. They have been tested against a stand-in, not a real email service yet.
-- Reports to HMRC, terms, a privacy policy and platform liability need professional advice.
+- Have a UK adviser review HMRC reporting, liability, retention, terms and the draft privacy notice. Complete [the pilot checklist](PILOT.md).
 
 ## Copyright
 

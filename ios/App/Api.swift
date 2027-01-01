@@ -50,6 +50,7 @@ nonisolated struct Dish: Codable, Identifiable, Hashable, Sendable {
     var id: String, name: String, description: String, pricePence: Int, ingredients: String
     var allergens: [String: String], allergenDetail: String, portionsPerDay: Int, active: Bool
     var photoUrl: URL?, smallPhotoUrl: URL?, category: String, diets: [String], bag: Bag? = nil
+    var soldOutToday: Bool? = nil, availableFromDay: String? = nil
     var most: Int { bag?.left ?? portionsPerDay }
     var dietText: String { diets.filter { !($0 == "vegetarian" && diets.contains("vegan")) }.joined(separator: ", ").capitalizedFirst }
 }
@@ -66,6 +67,7 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
     // Only sent to the kitchen's owner.
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?, freeOrdersLeft: Int?, owedPence: Int?, owedLimitPence: Int?
+    var pausedUntilDay: String? = nil
     var documentsExpire: String? = nil, registeredName: String? = nil, waitingFor: [String]? = nil, documents: [String]? = nil
     var testMode: Bool?, onlinePaymentsReady: Bool?, commissionCardSaved: Bool?, commissionOverdue: Bool?, invoices: [Invoice]?
     var renewDocuments: Bool { documentsExpire.map { $0 <= Date.now.addingTimeInterval(30 * 86400).formatted(.iso8601.year().month().day()) } ?? false }
@@ -154,21 +156,53 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
     var signedIn: Bool { token != nil }
     /// The tab on screen.
     var tab = "nearby"
+    var openInbox = false
     private(set) var updates: [Update]?
-    func loadUpdates() async throws { let list: UpdateList = try await call("get_updates"); updates = list.updates }
+    func loadUpdates() async throws {
+        let current = token
+        let list: UpdateList = try await call("get_updates")
+        if current == token { updates = list.updates }
+    }
+
+    static var base: URL { URL(string: Bundle.main.object(forInfoDictionaryKey: "NearmadeApiURL") as! String)! }
+    static func deviceToken(_ bytes: Data) -> String { "apns:" + bytes.map { String(format: "%02x", $0) }.joined() }
+    private var device: String? { UserDefaults.standard.string(forKey: "apnsDevice") }
+    func registerDevice(_ bytes: Data) async throws {
+        guard signedIn else { return }
+        let value = Self.deviceToken(bytes)
+        UserDefaults.standard.set(value, forKey: "apnsDevice")
+        let _: Done = try await send("auth/device", ["device": value])
+    }
+    func endSession(everywhere: Bool) async throws {
+        let current = token
+        if everywhere { try await run("revoke_sessions") }
+        else {
+            // Still let someone sign out on this phone offline.
+            let _: Done? = try? await send("auth/sign-out", device.map { ["device": $0] } ?? [:])
+        }
+        if current == token { signOut() }
+    }
+    private struct Setup: Decodable { let secret: String }
+    func setupMFA(password: String) async throws -> String {
+        let setup: Setup = try await send("auth/setup-mfa", ["password": password])
+        return setup.secret
+    }
+    func changeMFA(enable: Bool, password: String, otp: String) async throws {
+        let _: Done = try await send(enable ? "auth/enable-mfa" : "auth/disable-mfa", enable ? ["otp": otp] : ["password": password, "otp": otp])
+    }
 
     private struct Token: Codable { var token: String }
 
-    func signIn(email: String, password: String, name: String?) async throws {
-        let body = ["email": email, "password": password, "name": name].compactMapValues { $0 }
+    func signIn(email: String, password: String, name: String?, otp: String? = nil) async throws {
+        let body = ["email": email, "password": password, "name": name, "otp": otp].compactMapValues { $0 }
         let result: Token = try await send(name == nil ? "auth/sign-in" : "auth/sign-up", body)
         Keychain.write(result.token)
         token = result.token
     }
     func forgotPassword(email: String) async throws { let _: Done = try await send("auth/forgot", ["email": email]) }
-    func signOut() { Keychain.write(nil); token = nil; updates = nil }
-    func deleteAccount(email: String, password: String) async throws {
-        let _: Done = try await send("auth/delete-account", ["email": email, "password": password])
+    private func signOut() { Keychain.write(nil); token = nil; updates = nil }
+    func deleteAccount(email: String, password: String, otp: String) async throws {
+        let _: Done = try await send("auth/delete-account", ["email": email, "password": password, "otp": otp.isEmpty ? nil : otp].compactMapValues { $0 })
         signOut()
     }
 
@@ -176,18 +210,18 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
     func run(_ action: String, _ input: [String: Any] = [:]) async throws { let _: Done = try await call(action, input) }
 
     private func send<T: Decodable>(_ path: String, _ body: [String: Any]) async throws -> T {
-        let base = Bundle.main.object(forInfoDictionaryKey: "NearmadeApiURL") as! String
-        var request = URLRequest(url: URL(string: base)!.appending(path: path))
+        let current = token
+        var request = URLRequest(url: Self.base.appending(path: path))
         request.httpMethod = "POST"
         request.timeoutInterval = path.hasPrefix("api/draft_") || path == "api/read_bill" ? 100 : 20
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token, path.hasPrefix("api/") { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let token, path.hasPrefix("api/") || path.hasSuffix("-mfa") || path == "auth/device" || path == "auth/sign-out" { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await URLSession.shared.data(for: request) }
         catch let error as URLError where error.code != .cancelled { throw ApiError(message: "Can't reach Nearmade. Check your connection and try again.") }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            if (response as? HTTPURLResponse)?.statusCode == 401, path.hasPrefix("api/") { signOut() }
+            if (response as? HTTPURLResponse)?.statusCode == 401, current == token, path.hasPrefix("api/") || path == "auth/sign-out" { signOut() }
             throw ApiError(message: (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "Something went wrong. Try again.")
         }
         return try JSONDecoder().decode(T.self, from: data)
@@ -205,5 +239,23 @@ private enum Keychain {
         SecItemDelete(query as CFDictionary)
         guard let value else { return }
         SecItemAdd(query.merging([kSecValueData: Data(value.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)
+    }
+}
+
+nonisolated enum UKDay {
+    static let zone = TimeZone(identifier: "Europe/London")!
+    static var calendar: Calendar {
+        var uk = Calendar(identifier: .gregorian)
+        uk.timeZone = zone
+        return uk
+    }
+    static func start(_ offset: Int, from now: Date = .now) -> Date {
+        calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now))!
+    }
+    static func key(_ date: Date) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day())
+    }
+    static func label(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(timeZone: zone).weekday().day().month())
     }
 }

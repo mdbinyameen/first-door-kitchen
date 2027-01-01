@@ -84,7 +84,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object Selling
 @Serializable data object Account
 @Serializable data object Notifications
-@Serializable data class KitchenPage(val id: String)
+@Serializable data class KitchenPage(val id: String, val day: String? = null)
 @Serializable data object BasketPage
 @Serializable data class OrderPage(val id: String)
 @Serializable data class SellerOrderPage(val id: String)
@@ -149,13 +149,13 @@ class MainActivity : ComponentActivity() {
         }
     }) { space ->
         NavHost(nav, Nearby, Modifier.padding(space).imePadding()) {
-            composable<Nearby> { BrowseScreen(icons) { nav.navigate(KitchenPage(it)) } }
-            composable<KitchenPage> { entry -> KitchenScreen(entry.toRoute<KitchenPage>().id) { nav.popBackStack() } }
+            composable<Nearby> { BrowseScreen(icons) { id, day -> nav.navigate(KitchenPage(id, day)) } }
+            composable<KitchenPage> { entry -> val page = entry.toRoute<KitchenPage>(); KitchenScreen(page.id, page.day) { nav.popBackStack() } }
             composable<BasketPage> { BasketScreen({ nav.popBackStack() }) { nav.navigate(OrderPage(it)) { popUpTo<BasketPage> { inclusive = true } } } }
             composable<Orders> { SignedIn("See your orders") { OrdersScreen { nav.navigate(OrderPage(it)) } } }
             composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) { nav.navigate(BasketPage) } }
             composable<Selling> { SignedIn("Sell from your kitchen") { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }
-            composable<SellerOrderPage> { entry -> SellerOrderScreen(entry.toRoute<SellerOrderPage>().id) }
+            composable<SellerOrderPage> { entry -> SignedIn("See your kitchen order") { SellerOrderScreen(entry.toRoute<SellerOrderPage>().id) } }
             composable<Account> { SignedIn("Your account") { AccountScreen() } }
             composable<Notifications> { SignedIn("Your notifications") { NotificationsScreen { u ->
                 when (u.opens) {
@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
 @Composable fun Refresh(vararg keys: Any?, everySeconds: Int? = null, load: suspend () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var problem by remember { mutableStateOf<String?>(null) }
-    var loaded by remember { mutableStateOf(false) }
+    var loaded by remember(*keys) { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
     LaunchedEffect(attempt, *keys) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -200,6 +200,8 @@ class MainActivity : ComponentActivity() {
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var challenge by remember(email, isNew) { mutableStateOf(false) }
+    var otp by remember(email, isNew) { mutableStateOf("") }
     var sentTo by rememberSaveable { mutableStateOf<String?>(null) }
     Page {
         item {
@@ -207,9 +209,14 @@ class MainActivity : ComponentActivity() {
             if (isNew) Field("Name", name) { name = it }
             Field("Email", email, keyboard = KeyboardType.Email) { email = it }
             Field("Password", password, keyboard = KeyboardType.Password) { password = it }
-            if (isNew) Quiet("Use at least 10 characters.")
+            if (challenge) Field("Authenticator code", otp, keyboard = KeyboardType.NumberPassword) { otp = it.trim() }
+            if (isNew) { Quiet("Use a unique password of 10 to 200 characters."); PolicyLinks() }
             Act(if (isNew) "Create account" else "Sign in", enabled = email.isNotBlank() && password.isNotEmpty() && (!isNew || name.isNotBlank())) {
-                Session.signIn(email, password, name.takeIf { isNew })
+                try { Session.signIn(email, password, name.takeIf { isNew }, otp) }
+                catch (e: ApiException) {
+                    if (!isNew && e.message.orEmpty().contains("authenticator", ignoreCase = true)) challenge = true
+                    throw e
+                }
             }
             if (!isNew) {
                 Act("Forgot password?", Modifier.padding(top = 8.dp), enabled = email.isNotBlank(), quiet = true) { Session.forgotPassword(email); sentTo = email.trim() }
@@ -246,20 +253,39 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable fun PolicyLinks() {
+    val context = LocalContext.current
+    Row {
+        TextButton({ context.openPage("${BuildConfig.API_URL}/privacy") }) { Text("Privacy notice") }
+        TextButton({ context.openPage("${BuildConfig.API_URL}/terms") }) { Text("Terms") }
+    }
+}
+
 @Composable private fun AccountScreen() {
+    var otp by remember { mutableStateOf("") }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     Page {
         item {
             Title("Account")
-            TextButton({ Session.signOut() }) { Icon(painterResource(R.drawable.ic_logout), null); Text("Sign out", Modifier.padding(start = 12.dp)) }
+            PolicyLinks()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(R.drawable.ic_logout), null)
+                Act("Sign out", quiet = true) { Session.signOutHere() }
+            }
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(R.drawable.ic_smartphone), null)
+                Act("Sign out everywhere", quiet = true) { Session.run("revoke_sessions"); Session.signOut() }
+            }
+            AuthenticatorSettings()
             TextButton({ deleting = !deleting }) { Icon(painterResource(R.drawable.ic_delete), null); Text("Delete account", Modifier.padding(start = 12.dp)) }
             if (deleting) {
                 Text("This removes your details and closes your kitchen if you have one. It can't be undone.")
                 Field("Email", email, keyboard = KeyboardType.Email) { email = it }
                 Field("Password", password, keyboard = KeyboardType.Password) { password = it }
-                Act("Delete account", enabled = email.isNotBlank() && password.isNotEmpty(), quiet = true) { Session.deleteAccount(email, password) }
+                Field("Authenticator code if enabled", otp, keyboard = KeyboardType.NumberPassword) { otp = it.trim() }
+                Act("Delete account", enabled = email.isNotBlank() && password.isNotEmpty(), quiet = true) { Session.deleteAccount(email, password, otp) }
             }
         }
     }
@@ -300,4 +326,49 @@ private fun look(state: String): Triple<Int, Color, Color> = when (state) {
             if (u.state != "news") Text(u.label, Modifier.widthIn(max = 130.dp).background(back, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp), color = front, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
         }
     }
+}
+
+@Composable private fun AuthenticatorSettings() {
+    var editing by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var otp by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf("") }
+    fun close(result: String) {
+        editing = false
+        password = ""
+        otp = ""
+        secret = null
+        message = result
+    }
+    Heading("Two-step sign-in")
+    if (message.isNotEmpty()) Text(message)
+    if (!editing) {
+        Quiet("Use a code from an authenticator app as well as your password.")
+        TextButton({ editing = true; message = "" }) { Text("Manage authenticator") }
+        return
+    }
+    Quiet("Turning two-step sign-in on or off signs out your other sessions.")
+    val key = secret
+    if (key == null) {
+        Field("Current password", password, keyboard = KeyboardType.Password) { password = it }
+        Act("Set up authenticator", enabled = password.isNotEmpty()) {
+            secret = Session.setupMfa(password)
+            password = ""
+            otp = ""
+        }
+        Quiet("Already using an authenticator? Enter its code below to turn it off.")
+    } else {
+        Text("Add a time-based account for Nearmade in your authenticator. Enter this private setup key and keep it secret.")
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(key) }
+    }
+    Field("Authenticator code", otp, keyboard = KeyboardType.NumberPassword) { otp = it.trim() }
+    if (key == null) Act("Turn off two-step sign-in", quiet = true, enabled = password.isNotEmpty() && otp.length == 6) {
+        Session.disableMfa(password, otp)
+        close("Two-step sign-in is off.")
+    } else Act("Turn on two-step sign-in", enabled = otp.length == 6) {
+        Session.enableMfa(otp)
+        close("Two-step sign-in is on.")
+    }
+    TextButton({ close("") }) { Text("Cancel") }
 }

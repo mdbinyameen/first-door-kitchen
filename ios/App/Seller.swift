@@ -12,44 +12,61 @@ struct SellerView: View {
     @State private var calling = false
 
     enum Sheet: Identifiable {
-        case settings, documents, bag, dish(Dish?)
-        var id: String { switch self { case .settings: "settings"; case .documents: "documents"; case .bag: "bag"; case .dish(let dish): dish?.id ?? "new" } }
+        case settings, documents, bag, holiday, availability(Dish), copy(Dish), dish(Dish?)
+        var id: String { switch self { case .availability(let dish): "availability-" + dish.id; case .holiday: "holiday"; case .copy(let dish): "copy-" + dish.id; case .settings: "settings"; case .documents: "documents"; case .bag: "bag"; case .dish(let dish): dish?.id ?? "new" } }
     }
 
     var body: some View {
         NavigationStack {
             List {
                 if let kitchen {
-                    if kitchen.status != "live" { Section { StatusNote(kitchen: kitchen) { sheet = .documents } } }
+                    if kitchen.status != "live" || !kitchen.dishes.contains(where: { $0.active }) {
+                        Section("Kitchen setup") {
+                            Label("Kitchen details saved", systemImage: "checkmark.circle.fill")
+                            if kitchen.status != "live" {
+                                Label("Documents submitted", systemImage: kitchen.documentsProvided ? "checkmark.circle.fill" : "circle")
+                                StatusNote(kitchen: kitchen) { sheet = .documents }
+                            }
+                            if kitchen.dishes.contains(where: { $0.active }) {
+                                Label("Menu started", systemImage: "checkmark.circle.fill")
+                            } else { Button("Add a dish to your menu", systemImage: "plus.circle") { sheet = .dish(nil) } }
+                            Label("Open to buyers", systemImage: kitchen.status == "live" ? "checkmark.circle.fill" : "circle")
+                        }
+                    }
+                    KitchenOrders(work: KitchenWork(orders))
                     if kitchen.status == "live" {
                         let paused = kitchen.paused == true
                         Section {
                             if kitchen.renewDocuments { Button("Renew your documents", systemImage: "doc.badge.clock") { sheet = .documents } }
-                            if paused { Label("Busy: no new orders until midnight.", systemImage: "hourglass").bold() }
+                            if paused { Label(kitchen.pausedUntilDay.map { "Taking preorders again on " + $0 } ?? "Preorders paused", systemImage: "hourglass").bold() }
+                            if !paused { Button("Plan a break", systemImage: "calendar") { sheet = .holiday } }
+                            ShareLink(item: Session.base.appending(path: "k").appending(component: kitchen.id)) { Label("Share my kitchen", systemImage: "square.and.arrow.up") }
                             ActionButton(title: paused ? "Take orders again" : "Busy? Stop new orders today", problem: $problem) { try await session.run("pause_orders", ["paused": !paused]); await load() }
-                        }
-                    }
-                    Section("Orders") {
-                        if orders.isEmpty { Text("New orders appear here.").foregroundStyle(.secondary) }
-                        ForEach(orders) { order in
-                            // An order that needs an answer stands out in colour and in words.
-                            let waiting = order.status == "placed"
-                            NavigationLink { SellerOrderView(order: order) } label: {
-                                if waiting { NewOrder(order: order) } else { VStack(alignment: .leading) {
-                                    Text(order.time).font(.headline)
-                                    Text(order.items.map { "\($0.quantity) × \($0.name)" }.joined(separator: ", "))
-                                    Text(order.statusText).foregroundStyle(.secondary)
-                                    if order.allergyNote != nil { Label("Allergy note", systemImage: "exclamationmark.triangle.fill").font(.subheadline.bold()) }
-                                } }
-                            }.listRowBackground(waiting ? Color.turmeric : Color.card)
                         }
                     }
                     Section("Menu") {
                         ForEach(kitchen.dishes) { dish in
                             Button { if dish.bag == nil { sheet = .dish(dish) } } label: {
-                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 56, height: 56); VStack(alignment: .leading) { Text(dish.name); if let bag = dish.bag { Text("\(bag.left) left, until \(Order.clock(bag.until))").font(.subheadline).foregroundStyle(.secondary) } else if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.beetroot) } }; Spacer(); Text(dish.active ? pounds(dish.pricePence) : "Hidden").foregroundStyle(.secondary) }
+                                HStack(spacing: 12) { FoodPicture(url: dish.smallPhotoUrl, type: dish.category).frame(width: 56, height: 56); VStack(alignment: .leading) { Text(dish.name); if let bag = dish.bag { Text("\(bag.left) left, until \(Order.clock(bag.until))").font(.subheadline).foregroundStyle(.secondary) } else if dish.photoUrl == nil { Label("Needs a photo", systemImage: "camera").font(.subheadline).foregroundStyle(Color.beetroot) } }; Spacer(); Text(dish.availability).foregroundStyle(.secondary) }
                             }.tint(.primary)
-                            .swipeActions { Button(dish.active ? "Hide" : "Show") { Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } } } }
+                            .contextMenu {
+                                if dish.bag == nil {
+                                    Button("Duplicate", systemImage: "doc.on.doc") { sheet = .copy(dish) }
+                                    Button("Schedule return", systemImage: "calendar") { sheet = .availability(dish) }
+                                    if dish.active { Button("Sold out today") { soldOut(dish) } }
+                                }
+                                Button(dish.active ? "Hide" : "Show now") { changeVisibility(dish) }
+                            }
+                            .swipeActions(edge: .leading) {
+                                if dish.bag == nil { Button("Duplicate", systemImage: "doc.on.doc") { sheet = .copy(dish) }.tint(.beetroot) }
+                            }
+                            .swipeActions(allowsFullSwipe: false) {
+                                Button(dish.active ? "Hide" : "Show") { changeVisibility(dish) }
+                                if dish.bag == nil {
+                                    if dish.active { Button("Sold out today") { soldOut(dish) }.tint(.beetroot) }
+                                    Button("Schedule") { sheet = .availability(dish) }.tint(.blue)
+                                }
+                            }
                         }
                         Button("Add a dish", systemImage: "plus") { sheet = .dish(nil) }
                         if kitchen.status == "live", kitchen.dishes.contains(where: { $0.bag == nil }) { Button("Sell food today", systemImage: "bag") { sheet = .bag } }
@@ -72,7 +89,7 @@ struct SellerView: View {
                 } else if loaded {
                     Section {
                         Text("Cook at home? Sell to people nearby.").font(.heading(22, .title2))
-                        Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.")
+                        Text("You need council food registration (free), a hygiene certificate and insurance. Our staff review what you send before buyers can see your kitchen.")
                         Button("Set up my kitchen") { sheet = .settings }.mainButton()
                     }
                 }
@@ -82,6 +99,9 @@ struct SellerView: View {
             .refreshable { await load() }
             .sheet(item: $sheet, onDismiss: { Task { await load() } }) {
                 switch $0 {
+                case .availability(let dish): DishSchedule(dish: dish)
+                case .copy(let dish): DishForm(dish: dish, duplicate: true)
+                case .holiday: HolidayForm()
                 case .settings: KitchenForm(kitchen: kitchen)
                 case .documents: DocumentsForm(kitchen: kitchen)
                 case .bag: BagForm(dishes: kitchen?.dishes.filter { $0.bag == nil } ?? [])
@@ -96,18 +116,72 @@ struct SellerView: View {
             .failure($problem)
         }
     }
+    private func changeVisibility(_ dish: Dish) {
+        Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": !dish.active]) } }
+    }
+    private func soldOut(_ dish: Dish) {
+        Task { await attempt { try await session.run("set_dish_active", ["dishId": dish.id, "active": false, "todayOnly": true]) } }
+    }
     private func attempt(_ work: () async throws -> Void) async { do { try await work(); await load() } catch { problem = error.localizedDescription } }
     private func load() async {
         do {
             kitchen = try await session.call("get_my_kitchen")
-            let list: OrderList = try await session.call("list_kitchen_orders"); orders = list.orders
+            var open: [Order] = []
+            while true {
+                let list: OrderList = try await session.call("list_kitchen_orders", ["offset": open.count])
+                try Task.checkCancellation()
+                let ids = Set(open.map(\.id))
+                let new = list.orders.filter { !ids.contains($0.id) }
+                open.append(contentsOf: new)
+                if list.orders.count < 200 || new.isEmpty { break }
+            }
+            orders = open
         } catch let error as ApiError where error.message.contains("no kitchen yet") { kitchen = nil }
         catch { if !loaded && !Task.isCancelled { problem = error.localizedDescription } }
         loaded = true
     }
 }
 
-private struct NewOrder: View {
+extension Dish {
+    var availability: String {
+        if active { return pounds(pricePence) }
+        if soldOutToday == true { return "Sold out today" }
+        if let availableFromDay { return "Back " + availableFromDay }
+        return "Hidden"
+    }
+}
+
+private struct DishSchedule: View {
+    @Environment(Session.self) private var session
+    let dish: Dish
+    @State private var back = UKDay.start(1)
+    var body: some View {
+        FormSheet(title: "Schedule return", save: "Hide until this date", work: {
+            try await session.run("set_dish_active", ["dishId": dish.id, "active": false, "availableFromDay": UKDay.key(back)])
+        }) {
+            Text(dish.name).font(.headline)
+            DatePicker("Back on the menu", selection: $back, in: UKDay.start(1)...UKDay.start(365), displayedComponents: .date)
+                .environment(\.timeZone, UKDay.zone)
+        }
+    }
+}
+
+private struct HolidayForm: View {
+    @Environment(Session.self) private var session
+    @State private var back = UKDay.start(7)
+    var body: some View {
+        FormSheet(title: "Plan a break", save: "Pause preorders now", work: {
+            try await session.run("pause_orders", ["paused": true, "untilDay": UKDay.key(back)])
+        }) {
+            Section {
+                DatePicker("First day back", selection: $back, in: UKDay.start(1)...UKDay.start(365), displayedComponents: .date)
+                    .environment(\.timeZone, UKDay.zone)
+            } footer: { Text("Preorders resume at midnight UK time on this date. Existing orders and ready-now listings are unchanged.") }
+        }
+    }
+}
+
+struct NewOrder: View {
     let order: Order
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -209,6 +283,7 @@ struct SellerOrderView: View {
                     Button("Cancel this order", role: .destructive) { cancelling = true }
                 } footer: { if order.status == "out_for_delivery" { Text("The buyer can see your location until you mark this as delivered or leave this screen.") } }
             }
+            if order.nextStatus != nil || order.status == "completed" { PackingLabel(order: order) }
         }.onPeach()
         .navigationBarTitleDisplayMode(.inline)
         .alert("Cancel this order?", isPresented: $cancelling) {
@@ -364,6 +439,7 @@ struct DocumentsForm: View {
 struct DishForm: View {
     @Environment(Session.self) private var session
     let dish: Dish?
+    var duplicate = false
     @State private var photo: Data?
     @State private var notes = ""
     @FocusState private var typing: Bool
@@ -385,8 +461,9 @@ struct DishForm: View {
     private var allClear: Bool { unanswered == 0 && answers.values.allSatisfy { $0 == "does_not_contain" } }
 
     var body: some View {
-        FormSheet(title: dish == nil ? "Add a dish" : "Edit dish", save: "Save dish", ready: unanswered == 0 && (!allClear || noneConfirmed) && (listing == nil || listingChecked), work: save) {
-            PhotoField(title: "Dish photo", current: dish?.photoUrl, jpeg: $photo)
+        FormSheet(title: duplicate ? "Duplicate dish" : dish == nil ? "Add a dish" : "Edit dish", save: "Save dish", ready: unanswered == 0 && (!allClear || noneConfirmed) && (listing == nil || listingChecked), work: save) {
+            if duplicate { Text("Check the recipe, add a new photo and answer all 14 allergens for this dish.") }
+            PhotoField(title: "Dish photo", current: duplicate ? nil : dish?.photoUrl, jpeg: $photo)
             Section {
                 TextField("What it is, price, how many", text: $notes, axis: .vertical).focused($typing)
                 ActionButton(title: "Write the listing for me", problem: $problem, work: write).disabled(photo == nil && notes.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -423,8 +500,8 @@ struct DishForm: View {
             } header: { Text("Allergens") } footer: { Text(unanswered > 0 ? "\(unanswered) still to answer." : "Name each cereal and nut, for example wheat or almond.") }
         }.onAppear {
             guard let dish, name.isEmpty else { return }
-            name = dish.name; about = dish.description; ingredients = dish.ingredients; detail = dish.allergenDetail
-            price = Double(dish.pricePence) / 100; portions = dish.portionsPerDay; answers = dish.allergens
+            name = duplicate ? dish.name + " (copy)" : dish.name; about = dish.description; ingredients = dish.ingredients; detail = duplicate ? "" : dish.allergenDetail
+            price = Double(dish.pricePence) / 100; portions = dish.portionsPerDay; answers = duplicate ? [:] : dish.allergens
             type = FoodType(rawValue: dish.category) ?? .meals; diets = Set(dish.diets)
         }
         .failure($problem)
@@ -448,7 +525,7 @@ struct DishForm: View {
         var input: [String: Any] = ["name": name, "description": about, "pricePence": pence(price), "ingredients": ingredients, "allergens": answers,
                                     "allergenDetail": detail, "noAllergensConfirmed": noneConfirmed, "portionsPerDay": portions, "category": type.rawValue, "diets": Array(diets)]
         if let photo { input["photo"] = photo.base64EncodedString() }
-        if let dish { input["dishId"] = dish.id }
+        if let dish, !duplicate { input["dishId"] = dish.id }
         try await session.run("save_dish", input)
     }
 }

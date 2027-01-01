@@ -29,7 +29,7 @@ Every feature is one `action(name, scope, readOnly, description, input, run)` on
 | `ai.ts` | Listing drafts, recipes and bill reading with Claude |
 | `auth.ts` | Sign-in, OAuth for assistants, account deletion |
 | `db.ts` | Schema and database access |
-| `push.ts` | Alerts to phones through Firebase, from the `notifications` table |
+| `push.ts` | Alerts to phones through APNs and Firebase, from the `notifications` table |
 | `photo.ts` | Photo cleaning and storage |
 | `app.ts`, `main.ts` | Web server, and the jobs that run every minute |
 
@@ -41,11 +41,11 @@ Android (`android/app/src/main/java/uk/co/nearmade`) and iPhone (`ios/App`) use 
 - Sellers have their own Stripe account and pay the card fee. Stripe sends us only the commission.
 - Commission on cash and in-person card orders is invoiced on the 1st and charged 3 days later. At £50 owed, buyers can only pay online.
 - Sellers have 2 hours to answer a same-day order. They have 6 hours for a later day or for 20 or more portions. `answerTime` handles nights and short notice. Unanswered orders are cancelled and refunded.
-- "Busy" stops new orders until midnight.
+- "Busy" pauses advance orders until UK midnight or the chosen return day.
 - Surprise bags are for collection today, and show every allergen they could contain.
 - A home address stays private until the seller accepts the order. A PIN finishes the order.
 - An assistant can prepare an order. Only a person can pay, on the payment page.
-- Seller checks are described in `README.md`.
+- Staff review submissions and renewals. See `README.md` and `PILOT.md`.
 
 ## Adding a feature
 

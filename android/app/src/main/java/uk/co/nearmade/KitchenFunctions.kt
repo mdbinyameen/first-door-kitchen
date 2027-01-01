@@ -133,8 +133,8 @@ abstract class BaseKitchenFunctionService : AppFunctionService() {
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun moveOrderForward(orderId: String, pin: String?): OrderSummary = ask {
-        val order = Session.call<OrderList>("list_kitchen_orders").orders.find { it.id == orderId }
-        val next = order?.nextStatus ?: throw AppFunctionInvalidArgumentException("This order has no next step.")
+        val order = Session.call<Order>("get_kitchen_order", "orderId" to orderId)
+        val next = order.nextStatus ?: throw AppFunctionInvalidArgumentException("This order has no next step.")
         Session.call<Order>("update_order_status", "orderId" to orderId, "status" to next.first, "pin" to pin).summary()
     }
 

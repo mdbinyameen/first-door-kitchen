@@ -13,3 +13,9 @@ ios/*.xcodeproj/
 ios/App/Info.plist
 .env
 android/app/google-services.json
+
+# Apple provider secrets and local credentials
+*.p8
+*.p12
+.env.*
+!.env.example

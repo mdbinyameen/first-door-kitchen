@@ -1,9 +1,11 @@
 import * as z from 'zod/v4'
-import { accepted, action, ActionError, atomically, day, hold, id, londonTime, myKitchen, notify, notifyStaff, photo, ratingLabel, text, update, type Context } from './actions.ts'
+import { accepted, action, ActionError, atomically, day, hold, id, insert, londonTime, myKitchen, notify, notifyStaff, photo, ratingLabel, text, update, type Context } from './actions.ts'
 import type { Row } from './db.ts'
 import { cleanJpeg } from './photo.ts'
 
-// Clear cases go live on their own. Anything unclear waits for staff, with the reason.
+// Test servers can exercise the automatic path. Real sellers always need staff approval.
+const manualReview = (c: Context) => process.env.NODE_ENV === 'production' || !!c.payments || process.env.NEARMADE_AUTO_APPROVE !== '1'
+const reviewNote = 'Staff need to review your documents.'
 
 /** One entry in the public Food Standards Agency list. */
 export type FoodBusiness = { id: string; name: string; postcode: string; rating: string }
@@ -46,11 +48,12 @@ action('get_kitchen_document', 'admin', true, "Staff: a seller's uploaded certif
   { kitchenId: id, kind: z.enum(kinds) }, async (input, c) => {
     const found = await c.db.get('SELECT photo, addedAt FROM documents WHERE kitchenId = ? AND kind = ?', input.kitchenId, input.kind)
     if (!found) throw new ActionError('That document was not uploaded.', 404)
+    await insert(c.db, 'staffAudit', { staffId: c.user.id, kitchenId: input.kitchenId, event: 'view_' + input.kind, createdAt: c.now().getTime() })
     return { photo: (found.photo as Buffer).toString('base64'), addedAt: new Date(found.addedAt).toISOString() }
   })
 
 action('submit_kitchen_documents', 'kitchen', false,
-  'Send the kitchen for checking, after uploading both documents with save_kitchen_document. Clear cases go live at once. Others wait for staff, and waitingFor says why.',
+  'Send the kitchen for checking, after uploading both documents with save_kitchen_document. Staff review submissions and renewals. waitingFor lists any checks still needed.',
   { registeredName: z.string().trim().max(100).default('').describe('The name on the council food registration, if it is not the kitchen name'),
     registrationRef: text(100), hygieneCertificateRef: text(100), insuranceRef: text(100), documentsExpire: z.iso.date().describe('Earliest expiry date'),
     sellerIsResponsible: z.literal(true).describe('The seller confirms they are the food business, registered with their council, insured, and responsible for food safety and allergen accuracy') },
@@ -65,7 +68,9 @@ action('submit_kitchen_documents', 'kitchen', false,
       if ((await uploaded(c, k.id)).length < kinds.length) throw new ActionError('Add a photo of your hygiene certificate and of your insurance.')
       if (k.documentsExpire && documents.documentsExpire > k.documentsExpire && !await c.db.get('SELECT 1 FROM documents WHERE kitchenId = ? AND addedAt > ?', k.id, k.agreedAt ?? 0)) throw new ActionError('Add a photo of the new document for the new date.')
       if (!accepted(c, k).length) throw new ActionError('Set up online payments, or save a card and accept cash, before going live.')
-      await update(c.db, 'kitchens', k.id, { ...documents, status: 'pending', agreedAt: now, checkAt: now })
+      const notes = manualReview(c) ? [reviewNote] : []
+      await update(c.db, 'kitchens', k.id, { ...documents, status: 'pending', agreedAt: now, checkAt: now, checkNotes: JSON.stringify(notes) })
+      if (notes.length && k.status !== 'pending') await notifyStaff(c, k, notes)
       return k.id as string
     })
     await checkKitchen(c, kitchenId).catch(error => console.error(`Kitchen ${kitchenId} will be checked again:`, error))
@@ -106,6 +111,7 @@ export async function checkKitchen(c: Context, kitchenId: string) {
       return
     }
     const notes = [
+      manualReview(c) && reviewNote,
       k.reportHold && 'A buyer reported a serious problem. Our staff are looking into it.',
       listing,
       c.payments && !k.stripeReady && 'Stripe has not confirmed who you are, because online payments are not set up.',
@@ -115,7 +121,8 @@ export async function checkKitchen(c: Context, kitchenId: string) {
     ].filter(note => !!note)
     await update(c.db, 'kitchens', k.id, { ...change, checkNotes: JSON.stringify(notes), ...(notes.length ? { checkAt: now + day } : { status: 'live', checkAt: now + 7 * day }) })
     if (!notes.length) await notify(c, k.ownerId, 'Your kitchen is live', `Hygiene: ${ratingLabel(rating!)}. Buyers can see this.`, { kitchenId: k.id })
-    else if (JSON.stringify(notes) !== k.checkNotes) await notifyStaff(c, k, notes as string[])
+    // Staff already received an alert on submission. They can read updated findings in their queue.
+    else if (!manualReview(c) && JSON.stringify(notes) !== k.checkNotes) await notifyStaff(c, k, notes as string[])
   })
 }
 /** Runs every minute on every server. */
@@ -132,6 +139,6 @@ const remindExpiring = (c: Context) => atomically(c, async c => {
     today, week, month, today, week)) {
     const expired = k.documentsExpire < today
     await notify(c, k.ownerId, expired ? 'Your documents have expired' : 'Your documents expire soon',
-      expired ? 'Buyers cannot find your kitchen until you send new ones.' : `Send new ones before ${k.documentsExpire.split('-').reverse().join('/')} to stay open.`, { kitchenId: k.id })
+      expired ? 'Buyers cannot find your kitchen until you send new ones.' : `Send new ones before ${k.documentsExpire.split('-').reverse().join('/')}. Buyers cannot find your kitchen while our staff review them.`, { kitchenId: k.id })
   }
 })

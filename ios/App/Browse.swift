@@ -2,6 +2,20 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
+struct FoodFilter: Equatable {
+    enum Method { case any, delivery, ready }
+    var method = Method.any
+    private(set) var day: Date?
+    mutating func select(_ method: Method) {
+        self.method = method
+        if method == .ready { day = nil }
+    }
+    mutating func choose(_ date: Date?) {
+        day = date
+        if date != nil && method == .ready { method = .any }
+    }
+}
+
 struct BrowseView: View {
     @Environment(Session.self) private var session
     @AppStorage("postcode") private var postcode = ""
@@ -9,8 +23,11 @@ struct BrowseView: View {
     @State private var here: Point?
     @State private var typed = ""
     @State private var query = ""
-    @State private var deliveryOnly = false
-    @State private var readyNow = false
+    @State private var filter = FoodFilter()
+    @State private var pickingDay = false
+    @State private var chosen = Date.now
+    private var deliveryOnly: Bool { filter.method == .delivery }
+    private var readyNow: Bool { filter.method == .ready }
     @State private var favourites = false
     @State private var avoid: Set<String> = []
     @State private var type: FoodType?
@@ -21,9 +38,9 @@ struct BrowseView: View {
     @State private var problem: String?
     @State private var path: [String] = []
 
-    private struct Search: Equatable { var nearMe: Bool, postcode: String, query: String, deliveryOnly: Bool, readyNow: Bool, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
+    private struct Search: Equatable { var nearMe: Bool, postcode: String, query: String, filter: FoodFilter, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
 
-    private var search: Search { Search(nearMe: nearMe, postcode: postcode, query: query, deliveryOnly: deliveryOnly, readyNow: readyNow, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
+    private var search: Search { Search(nearMe: nearMe, postcode: postcode, query: query, filter: filter, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -33,13 +50,13 @@ struct BrowseView: View {
             .toolbarBackground(placed ? Color.turmeric : .clear, for: .navigationBar).toolbarBackground(placed ? .visible : .hidden, for: .navigationBar)
             .basketBar()
             .navigationTitle(nearMe ? "Near you" : placed ? "Near \(postcode)" : "")
-            .navigationDestination(for: String.self) { KitchenView(kitchenId: $0) }
+            .navigationDestination(for: String.self) { KitchenView(kitchenId: $0, preferredDay: filter.day) }
             .topIcons()
             .toolbar {
                 if placed { ToolbarItemGroup(placement: .topBarLeading) {
                     Button(onMap ? "List" : "Map", systemImage: onMap ? "list.bullet" : "map") { onMap.toggle() }
                     Menu("Filters", systemImage: avoid.isEmpty && !deliveryOnly ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") {
-                        Toggle("Delivers to me", isOn: $deliveryOnly)
+                        Toggle("Delivers to me", isOn: Binding(get: { deliveryOnly }, set: { filter.select($0 ? .delivery : .any) }))
                         Menu("Avoid allergens") {
                             ForEach(Allergens.names, id: \.self) { name in
                                 Toggle(name.capitalized, isOn: Binding(get: { avoid.contains(name) }, set: { if $0 { avoid.insert(name) } else { avoid.remove(name) } }))
@@ -48,6 +65,16 @@ struct BrowseView: View {
                         Button("Change area") { typed = ""; kitchens = nil; here = nil; nearMe = false; postcode = "" }
                     }
                 } }
+            }
+            .sheet(isPresented: $pickingDay) {
+                NavigationStack {
+                    Form {
+                        DatePicker("Order for", selection: $chosen, in: UKDay.start(0)...UKDay.start(90), displayedComponents: .date)
+                            .datePickerStyle(.graphical).environment(\.timeZone, UKDay.zone)
+                        Button("Show kitchens for this day") { filter.choose(chosen); pickingDay = false }
+                        Button("Any day") { filter.choose(nil); pickingDay = false }
+                    }.onPeach().navigationTitle("Choose a day")
+                }
             }
             .task(id: search) {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -97,7 +124,13 @@ struct BrowseView: View {
                     }.frame(maxWidth: .infinity).contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityLabel(option.label).accessibilityAddTraits(on ? .isSelected : [])
             } }.padding(.horizontal, 12)
-            row { chip("Ready now", readyNow) { readyNow.toggle() }; if session.signedIn { chip("Favourites", favourites) { favourites.toggle() } }; ForEach(Diet.names, id: \.self) { name in chip(name.capitalized, diets.contains(name)) { diets.formSymmetricDifference([name]) } } }
+            row {
+                chip("Ready now · pickup", readyNow) { filter.select(readyNow ? .any : .ready) }
+                chip("Delivery", deliveryOnly) { filter.select(deliveryOnly ? .any : .delivery) }
+                chip(filter.day.map(UKDay.label) ?? "Any day", filter.day != nil) { chosen = filter.day ?? .now; pickingDay = true }
+                if session.signedIn { chip("Favourites", favourites) { favourites.toggle() } }
+                ForEach(Diet.names, id: \.self) { name in chip(name.capitalized, diets.contains(name)) { diets.formSymmetricDifference([name]) } }
+            }
         }.padding(.vertical, 8)
     }
     private func row(@ViewBuilder _ chips: () -> some View) -> some View {
@@ -125,11 +158,22 @@ struct BrowseView: View {
         .listStyle(.plain).onPeach()
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, cuisine or kitchen")
         .refreshable { here = nil; await load() }
-        .overlay {
-            if kitchens == nil { ProgressView() }
-            else if kitchens!.isEmpty && readyNow { ContentUnavailableView("Nothing is ready right now", systemImage: "bag", description: Text("Tap the heart on a kitchen to hear when it has food to collect today.")) }
-            else if kitchens!.isEmpty && search.favourites { ContentUnavailableView("No favourites here yet", systemImage: "heart", description: Text("Tap the heart on a kitchen to keep it here and get its alerts.")) }
-            else if kitchens!.isEmpty { ContentUnavailableView("No kitchens match yet", systemImage: "fork.knife", description: Text("Try another dish, fewer filters or another area.")) }
+        .overlay { emptyResults }
+    }
+
+    @ViewBuilder private var emptyResults: some View {
+        if kitchens == nil { ProgressView() }
+        else if kitchens?.isEmpty == true {
+            ContentUnavailableView {
+                Label(readyNow ? "No food ready for pickup" : search.favourites ? "No favourites match" : "No kitchens match", systemImage: "fork.knife")
+            } description: {
+                Text(search.favourites ? "Tap the heart on a kitchen to save it here." : "Try another day, dish or area.")
+            } actions: {
+                Button(avoid.isEmpty ? "Clear search and filters" : "Reset search, keep allergen filters") {
+                    filter = FoodFilter(); type = nil; diets = []; query = ""; favourites = false
+                }
+                Button("Change area") { typed = postcode; kitchens = nil; here = nil; nearMe = false; postcode = "" }
+            }.background(Color.peach)
         }
     }
 
@@ -143,7 +187,7 @@ struct BrowseView: View {
                         .accessibilityLabel(kitchen.name)
                 }
             }
-        }.safeAreaInset(edge: .bottom) { Text("Areas are approximate. You get the address once your order is accepted.").font(.footnote).padding(10).background(.regularMaterial) }
+        }.overlay { emptyResults }.safeAreaInset(edge: .bottom) { Text("Areas are approximate. You get the address once your order is accepted.").font(.footnote).padding(10).background(.regularMaterial) }
     }
 
     private func load(from offset: Int = 0) async {
@@ -153,6 +197,7 @@ struct BrowseView: View {
             if nearMe && here == nil { here = try await Here.find() }
             var input: [String: Any] = ["offset": offset, "query": query, "deliveryOnly": deliveryOnly, "readyNow": readyNow, "favourites": asked.favourites, "radiusKm": asked.favourites ? 50 : 8, "avoidAllergens": Array(avoid), "diets": Array(diets)]
             if nearMe, let here { input["lat"] = here.lat; input["lng"] = here.lng } else { input["postcode"] = postcode }
+            if let day = asked.filter.day { input["day"] = UKDay.key(day) }
             if let type { input["category"] = type.rawValue }
             let found: KitchenList = try await session.call("search_kitchens", input)
             guard asked == search else { return } // the filters changed while this loaded
@@ -184,7 +229,10 @@ extension Kitchen {
         return [1, 2, 3, 4, 5, 6, 0].filter(openDays.contains).map { names[$0] }.joined(separator: ", ")
     }
     /// The first moment this kitchen can take an order, in UK time.
-    func firstSlot(after now: Date = .now) -> Date? { slot(onOrAfter: now.addingTimeInterval(Double(noticeHours) * 3600 + 300)) }
+    func firstSlot(after now: Date = .now, preferredDay: Date? = nil) -> Date? {
+        let earliest = now.addingTimeInterval(Double(noticeHours) * 3600 + 300)
+        return slot(onOrAfter: max(earliest, preferredDay.map { UKDay.start(0, from: $0) } ?? earliest))
+    }
     private func slot(onOrAfter earliest: Date) -> Date? {
         var uk = Calendar(identifier: .gregorian); uk.timeZone = TimeZone(identifier: "Europe/London")!
         func at(_ time: String, _ day: Date) -> Date {
@@ -204,6 +252,7 @@ extension Kitchen {
 struct KitchenView: View {
     @Environment(Session.self) private var session
     let kitchenId: String
+    let preferredDay: Date?
     @State private var kitchen: Kitchen?
     @State private var replacing: Dish?
     @State private var onScreen: Set<String> = []
@@ -249,14 +298,15 @@ struct KitchenView: View {
                     }
                     Text(kitchen.about)
                     KitchenFacts(kitchen: kitchen, all: true)
-                    if let hygiene = kitchen.hygieneRating { Text("Food hygiene rating: \(hygiene)").fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading).listRowBackground(Color.deepPeach) }
+                    if let hygiene = kitchen.hygieneRating { Text("Food hygiene rating from the Food Standards Agency: \(hygiene)").fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading).listRowBackground(Color.deepPeach) }
                 }
+                if sections.isEmpty { ContentUnavailableView("No dishes available", systemImage: "fork.knife", description: Text("Check back later or try another kitchen.")) }
                 if sections.count > 1 {
                     Section { tabs(sections, reader).onScrollVisibilityChange(threshold: 0.1) { pastTabs = !$0 }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
                 }
                 ForEach(sections) { section in Section(section.id) { ForEach(section.dishes) { dish in
                     DishRow(dish: dish, count: Basket.shared.count(dish.id, in: kitchenId)) {
-                        if Basket.shared.count(dish.id, in: kitchenId) > 0 || Basket.shared.takes(dish, from: kitchenId) { Basket.shared.set(dish.id, $0, from: kitchen) } else { replacing = dish }
+                        if Basket.shared.count(dish.id, in: kitchenId) > 0 || Basket.shared.takes(dish, from: kitchenId) { Basket.shared.set(dish.id, $0, from: kitchen, preferredDay: preferredDay) } else { replacing = dish }
                     }
                     .id(dish.id)
                     .onScrollVisibilityChange(threshold: 0.6) { if $0 { onScreen.insert(dish.id) } else { onScreen.remove(dish.id) } }
@@ -278,7 +328,7 @@ struct KitchenView: View {
         .overlay { if kitchen == nil { ProgressView() } }
         .basketBar()
         .alert("Start a new basket?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { dish in
-            Button("Start new basket") { if let kitchen { Basket.shared.clear(); Basket.shared.set(dish.id, 1, from: kitchen) } }
+            Button("Start new basket") { if let kitchen { Basket.shared.clear(); Basket.shared.set(dish.id, 1, from: kitchen, preferredDay: preferredDay) } }
             Button("Keep basket", role: .cancel) {}
         } message: { _ in Text(Basket.shared.kitchen?.id == kitchenId ? "Food that is ready now needs its own order." : "Your basket has food from \(Basket.shared.kitchen?.name ?? ""). Each order goes to one kitchen.") }
         .alert("Report this kitchen", isPresented: $reporting) {
@@ -348,12 +398,16 @@ struct KitchenFacts: View {
     var body: some View {
         let k = kitchen
         Flow {
-            if k.paused == true { fact("hourglass", "Busy today", "Busy, no new orders today") }
+            if k.paused == true { fact("hourglass", k.pausedUntilDay.map { "Back " + $0 } ?? "Busy today") }
+            else if k.dishes.contains(where: { $0.bag == nil }), let slot = k.firstSlot() {
+                fact("calendar", "Next opening " + UKDay.label(slot))
+            }
             if let rating = k.rating.map({ $0.formatted(.number.precision(.fractionLength(1))) }) { fact("star.fill", "\(rating) (\(k.reviewCount))", "Rated \(rating) from \(k.reviewCount) reviews") }
-            if !all, let hygiene = k.hygieneRating { fact("fork.knife", "Hygiene: \(hygiene)", "Food hygiene rating: \(hygiene)") }
+            if !all, let hygiene = k.hygieneRating { fact("fork.knife", "FSA hygiene: \(hygiene)", "Food hygiene rating: \(hygiene)") }
             if let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
             if !k.offersDelivery || all { fact("bag", "Pickup", "Pickup around \(k.area)") }
-            if k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free" : pounds(k.deliveryFeePence), "Delivery for \(pounds(k.deliveryFeePence))") }
+            if k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free delivery" : "Delivery " + pounds(k.deliveryFeePence)) }
+            if k.minimumOrderPence > 0 && k.dishes.contains(where: { $0.bag == nil }) { fact("basket", "Preorder minimum " + pounds(k.minimumOrderPence)) }
             if all {
                 fact("calendar", k.days, "Open \(k.days)")
                 fact("clock", "\(k.openFrom) to \(k.openTo)")
@@ -402,6 +456,8 @@ struct BasketView: View {
     @State private var address = ""
     @State private var postcode = UserDefaults.standard.string(forKey: "postcode") ?? ""
     @State private var allergy = ""
+    @State private var allergyConsent = false
+    private var hasAllergyNote: Bool { !allergy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @State private var note = ""
     @State private var payment: PaymentLink?
     @State private var problem: String?
@@ -452,6 +508,10 @@ struct BasketView: View {
                 } footer: { Text("\(kitchen.days), \(kitchen.openFrom) to \(kitchen.openTo) UK time, with \(kitchen.noticeHours) hours' notice.") }
                 Section {
                     TextField("Any allergies?", text: $allergy, axis: .vertical)
+                    if hasAllergyNote {
+                        Toggle("I agree to Nearmade storing my allergy note and sharing it with this kitchen for my order.", isOn: $allergyConsent)
+                    }
+                    SwiftUI.Link("Privacy notice", destination: Session.base.appending(path: "privacy"))
                     TextField("Note for the cook", text: $note, axis: .vertical)
                 } footer: { Text("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.") }
                 }
@@ -467,10 +527,11 @@ struct BasketView: View {
                 if !ways.isEmpty { Group {
                     if session.signedIn { ActionButton(title: (payWith == "online" ? "Continue to payment, " : "Continue, ") + pounds(total), problem: $problem) { try await place(kitchen) } }
                     else { Button { signingIn = true } label: { Text("Sign in to order, \(pounds(total))").frame(maxWidth: .infinity) } }
-                }.disabled(short > 0).mainButton().padding(.horizontal).padding(.vertical, 8) }
+                }.disabled(short > 0 || (collect == nil && hasAllergyNote && !allergyConsent)).mainButton().padding(.horizontal).padding(.vertical, 8) }
             }
             .environment(\.timeZone, TimeZone(identifier: "Europe/London")!)
-            .onAppear { due = kitchen.firstSlot() ?? .now }
+            .onAppear { due = kitchen.firstSlot(preferredDay: basket.preferredDay) ?? .now }
+            .onChange(of: allergy) { allergyConsent = false }
             .onChange(of: ways, initial: true) { if !ways.contains(payWith) { payWith = ways.first ?? "online" } }
     }
     private func place(_ kitchen: Kitchen) async throws {
@@ -479,7 +540,11 @@ struct BasketView: View {
             "fulfilment": delivery ? "delivery" : "pickup", "payWith": payWith, "dueAt": basket.collect?.until ?? due.ISO8601Format(),
         ]
         if delivery { input["deliveryAddress"] = address; input["deliveryPostcode"] = postcode }
-        if basket.collect == nil, !allergy.trimmingCharacters(in: .whitespaces).isEmpty { input["allergyNote"] = allergy }
+        if basket.collect == nil, hasAllergyNote {
+            guard allergyConsent else { throw ApiError(message: "Please agree to share your allergy note or remove it.") }
+            input["allergyNote"] = allergy
+            input["allergyConsent"] = true
+        }
         if !note.trimmingCharacters(in: .whitespaces).isEmpty { input["note"] = note }
         payment = PaymentLink(try await session.call("place_order", input))
         ordered = true; basket.clear()

@@ -1,3 +1,4 @@
+import { verifyCode, enable, startSetup, revokeOthers } from './mfa.ts'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { ActionError, type Scope, type User } from './actions.ts'
@@ -29,13 +30,13 @@ export function consume(db: Db, token: string, kind: 'code' | 'refresh' | 'reset
 export async function userFor(db: Db, header: string | undefined) {
   const token = header?.match(/^Bearer (.+)$/i)?.[1]
   if (!token) return undefined
-  const row = await db.get(`SELECT users.id, users.name, tokens.scopes, tokens.kind FROM tokens JOIN users ON users.id = tokens.userId
-    WHERE hash = ? AND kind IN ('app', 'access') AND expiresAt > ?`, hash(token), Date.now()) as { id: string; name: string; scopes: string; kind: Kind } | undefined
+  const row = await db.get(`SELECT users.id, users.name, users.isAdmin, users.mfaSecret IS NOT NULL enrolled, tokens.scopes, tokens.kind FROM tokens JOIN users ON users.id = tokens.userId
+    WHERE hash = ? AND kind IN ('app', 'access') AND expiresAt > ?`, hash(token), Date.now()) as { id: string; name: string; isAdmin: number; enrolled: boolean; scopes: string; kind: Kind } | undefined
   if (!row) throw new ActionError('Your sign-in has expired. Sign in again.', 401)
-  return { id: row.id, name: row.name, scopes: row.scopes.split(' ') as Scope[], kind: row.kind } satisfies User & { kind: Kind }
+  return { id: row.id, name: row.name, scopes: row.scopes.split(' ').filter(s => s !== 'admin' || (row.isAdmin && (row.enrolled || process.env.NODE_ENV !== 'production'))) as Scope[], kind: row.kind } satisfies User & { kind: Kind }
 }
 
-export async function checkPassword(db: Db, emailInput: unknown, password: unknown) {
+export async function checkPassword(db: Db, emailInput: unknown, password: unknown, otp?: unknown) {
   const email = String(emailInput ?? '').trim().toLowerCase().slice(0, 200)
   const now = Date.now(), until = now + 15 * 60_000
   // Counted before the password is checked, so many guesses at once cannot slip past the limit.
@@ -43,10 +44,11 @@ export async function checkPassword(db: Db, emailInput: unknown, password: unkno
     count = CASE WHEN f.until < ? THEN 1 ELSE f.count + 1 END,
     until = CASE WHEN f.until < ? OR f.count < 8 THEN excluded.until ELSE f.until END RETURNING count`, email, until, now, now)
   if (tried!.count > 8) throw new ActionError('Too many attempts. Wait 15 minutes.', 429)
-  const user = await db.get('SELECT * FROM users WHERE email = ?', email) as { id: string; password: string; isAdmin: number } | undefined
+  const user = await db.get('SELECT * FROM users WHERE email = ?', email) as { id: string; password: string; isAdmin: number; mfaSecret: string | null } | undefined
   const [salt, key] = (user?.password ?? `none:${'0'.repeat(128)}`).split(':')
   const matches = timingSafeEqual(await derive(String(password ?? '').slice(0, 200), salt, 64), Buffer.from(key, 'hex'))
   if (!user || !matches) throw new ActionError('Email or password is wrong.', 401)
+  if (user.mfaSecret) await verifyCode(db, user.id, user.mfaSecret, otp)
   await db.run('DELETE FROM signInFailures WHERE email = ? OR until < ?', email, now)
   return user
 }
@@ -70,8 +72,8 @@ export async function signUp(db: Db, input: Record<string, unknown>) {
 }
 
 export async function signIn(db: Db, input: Record<string, unknown>) {
-  const user = await checkPassword(db, input.email, input.password)
-  return { token: await issue(db, 'app', user.id, 'app', user.isAdmin ? ['order', 'kitchen', 'admin'] : ['order', 'kitchen'], appSession) }
+  const user = await checkPassword(db, input.email, input.password, input.otp)
+  return { token: await issue(db, 'app', user.id, 'app', user.isAdmin && (user.mfaSecret || process.env.NODE_ENV !== 'production') ? ['order', 'kitchen', 'admin'] : ['order', 'kitchen'], appSession) }
 }
 
 const linkLife = 86400_000
@@ -135,6 +137,7 @@ export async function resetPassword(db: Db, token: string, password: unknown) {
     await db.run('UPDATE users SET password = ? WHERE id = ?', stored, link.userId)
     // Opening a link we emailed also proves the address. A link made by staff does not.
     if (link.clientId === 'email') await db.run('UPDATE users SET emailConfirmedAt = ? WHERE id = ?', Date.now(), link.userId)
+    await db.run('DELETE FROM mfaSetup WHERE userId = ?', link.userId)
     await db.run('DELETE FROM tokens WHERE userId = ?', link.userId)
     await db.run('DELETE FROM devices WHERE userId = ?', link.userId)
     await db.run('DELETE FROM signInFailures WHERE email = (SELECT email FROM users WHERE id = ?)', link.userId)
@@ -143,7 +146,7 @@ export async function resetPassword(db: Db, token: string, password: unknown) {
 
 /** Orders stay for the kitchen's records, with the buyer's personal details removed. */
 export async function deleteAccount(db: Db, input: Record<string, unknown>) {
-  const { id } = await checkPassword(db, input.email, input.password)
+  const { id } = await checkPassword(db, input.email, input.password, input.otp)
   await db.atomically(async db => {
     // Held first, so no new order can arrive while the account is closing.
     await db.get('SELECT 1 FROM kitchens WHERE ownerId = ? FOR UPDATE', id)
@@ -151,6 +154,7 @@ export async function deleteAccount(db: Db, input: Record<string, unknown>) {
     const open = await db.get(`SELECT 1 FROM orders JOIN kitchens ON kitchens.id = orders.kitchenId
       WHERE (buyerId = ? OR ownerId = ?) AND orders.status IN ('placed', 'accepted', 'cooking', 'ready', 'out_for_delivery')`, id, id)
     if (open) throw new ActionError('Finish or cancel your open orders first.', 409)
+    await db.run('DELETE FROM mfaSetup WHERE userId = ?', id)
     await db.run('DELETE FROM tokens WHERE userId = ?', id)
     await db.run('DELETE FROM devices WHERE userId = ?', id)
     await db.run('DELETE FROM follows WHERE userId = ? OR kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id, id)
@@ -164,9 +168,43 @@ export async function deleteAccount(db: Db, input: Record<string, unknown>) {
     await db.run(`UPDATE kitchens SET status = 'suspended', photoId = NULL, name = 'Closed kitchen', about = '', address = '', postcode = '', lat = 0, lng = 0,
       registrationRef = NULL, hygieneCertificateRef = NULL, insuranceRef = NULL, registeredName = '', foodId = NULL, foodRating = NULL WHERE ownerId = ?`, id)
     await db.run('DELETE FROM documents WHERE kitchenId IN (SELECT id FROM kitchens WHERE ownerId = ?)', id)
-    await db.run("UPDATE users SET email = ?, name = 'Deleted user', password = ? WHERE id = ?", `deleted-${id}`, `none:${'0'.repeat(128)}`, id)
+    await db.run("UPDATE users SET mfaSecret = NULL, mfaStep = NULL, email = ?, name = 'Deleted user', password = ? WHERE id = ?", `deleted-${id}`, `none:${'0'.repeat(128)}`, id)
   })
   return { deleted: true }
 }
 
 export const challengeFor = hash
+
+export async function accountAction(db: Db, header: string | undefined, path: string, body: Record<string, unknown>) {
+  const user = await userFor(db, header)
+  if (user?.kind !== 'app') throw new ActionError('Sign in using the app.', 401)
+  const current = hash(header!.replace(/^Bearer +/i, ''))
+  if (path === '/auth/sign-out' || path === '/api/revoke_sessions') {
+    return db.atomically(async tx => {
+      if (path === '/api/revoke_sessions') {
+        await tx.run('DELETE FROM tokens WHERE userId = ?', user.id)
+        await tx.run('DELETE FROM devices WHERE userId = ?', user.id)
+        await tx.run('DELETE FROM mfaSetup WHERE userId = ?', user.id)
+      } else {
+        await tx.run('DELETE FROM tokens WHERE hash = ?', current)
+        await tx.run('DELETE FROM devices WHERE userId = ? AND token = ?', user.id, String(body.device ?? ''))
+      }
+      return { signedOut: true }
+    })
+  }
+  if (path === '/auth/enable-mfa') return enable(db, user.id, body.otp, current)
+  const row = await db.get('SELECT email FROM users WHERE id = ?', user.id)
+  const account = await checkPassword(db, row!.email, body.password, body.otp)
+  if (account.id !== user.id) throw new ActionError('Sign in again.', 401)
+  if (path === '/auth/setup-mfa' && !account.mfaSecret) return startSetup(db, user.id)
+  if (path === '/auth/disable-mfa' && account.mfaSecret) {
+    if (account.isAdmin && process.env.NODE_ENV === 'production') throw new ActionError('Staff must keep their authenticator enabled.')
+    return db.atomically(async tx => {
+      await tx.run('UPDATE users SET mfaSecret = NULL, mfaStep = NULL WHERE id = ?', user.id)
+      await tx.run('DELETE FROM mfaSetup WHERE userId = ?', user.id)
+      await revokeOthers(tx, user.id, current)
+      return { enabled: false }
+    })
+  }
+  throw new ActionError('Check your authenticator settings.')
+}

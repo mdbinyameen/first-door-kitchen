@@ -4,6 +4,57 @@ import Testing
 @testable import Nearmade
 
 struct RulesTests {
+    @Test func readyPickupExcludesDeliveryAndScheduledDates() {
+        var filter = FoodFilter()
+        filter.select(.delivery)
+        filter.choose(.now)
+        #expect(filter.method == .delivery && filter.day != nil)
+        filter.select(.ready)
+        #expect(filter.method == .ready && filter.day == nil)
+        filter.choose(.now)
+        #expect(filter.method == .any && filter.day != nil)
+        filter.select(.ready)
+        filter.select(.delivery)
+        #expect(filter.method == .delivery && filter.day == nil)
+    }
+
+    @Test func deviceTokenUsesServerPrefixAndLeadingZeros() {
+        #expect(Session.deviceToken(Data([0, 15, 255, 16])) == "apns:000fff10")
+    }
+
+    @Test func kitchenDatesFollowBritishSummerTime() throws {
+        let now = try Date("2027-03-28T00:30:00Z", strategy: .iso8601)
+        let tomorrow = UKDay.start(1, from: now)
+        #expect(tomorrow.timeIntervalSince(UKDay.start(0, from: now)) == 23 * 3600)
+        #expect(UKDay.key(tomorrow) == "2027-03-29")
+    }
+
+    @Test func todaysWorkSeparatesUnansweredOrdersAndPackedPortions() throws {
+        let now = try Date("2027-07-01T23:30:00Z", strategy: .iso8601)
+        func order(_ id: String, _ status: String, _ due: String = "2027-07-02T09:00:00.000Z", answer: String? = nil) -> Order {
+            let item = Order.Item(dishId: "cake", name: "Cake", quantity: 2, pricePence: 100, allergens: [:], allergenDetail: "")
+            return Order(id: id, kitchenId: "k", kitchenName: "", status: status, payment: "paid", payWith: "online", pin: nil, fulfilment: "pickup", dueAt: due, items: [item], subtotalPence: 200, deliveryFeePence: 0, totalPence: 200, buyerName: nil, deliveryAddress: nil, reviewed: false, kitchenPhotoUrl: nil, answerBy: answer, collectFrom: nil)
+        }
+        let work = KitchenWork([
+            order("a", "accepted"), order("b", "cooking"), order("c", "ready"), order("d", "out_for_delivery"),
+            order("e", "completed"), order("f", "cancelled"), order("g", "accepted", "2027-07-02T23:30:00.000Z"),
+            order("h", "placed", answer: "2027-07-02T08:00:00.000Z"), order("i", "placed", answer: "2027-07-02T07:00:00.000Z")
+        ], now: now)
+        #expect(work.waiting.map(\.id) == ["i", "h"])
+        #expect(work.today.map(\.id) == ["a", "b", "c", "d"])
+        #expect(work.other.map(\.id) == ["g"])
+        #expect(work.packing.map(\.id) == ["a", "b", "c"])
+        #expect(work.portions.map(\.count) == [4])
+        #expect(work.week(from: now).map(\.portions) == [8, 2, 0, 0, 0, 0, 0])
+        var labelled = order("test", "ready")
+        labelled.buyerName = "Private name"
+        labelled.allergyNote = "Private note"
+        labelled.items[0].allergens = ["milk": "contains", "nuts": "may_contain"]
+        #expect(labelled.packingLabel.contains("2 × Cake"))
+        #expect(labelled.packingLabel.contains("Contains milk.") && labelled.packingLabel.contains("May contain nuts."))
+        #expect(!labelled.packingLabel.contains("Private"))
+    }
+
     @Test func coloursResolveOffTheMainThread() async {
         await Task.detached { _ = UIColor(Color.adaptive(0x0B5D8A, 0x6BB8E0)).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) }.value
     }
@@ -72,6 +123,8 @@ struct RulesTests {
                               offersDelivery: false, deliveryRadiusKm: 0, deliveryFeePence: 0, minimumOrderPence: 0, accepts: ["online"], payInPersonUpToPence: 0, documentsProvided: true, rating: nil, reviewCount: 0, following: false, dishes: [], reviews: nil, photoUrl: nil, smallPhotoUrl: nil)
         let monday = try Date("2027-01-04T10:00:00Z", strategy: .iso8601)
         #expect(kitchen.firstSlot(after: monday) == (try Date("2027-01-09T11:00:00Z", strategy: .iso8601)))
+        let nextSaturday = try Date("2027-01-16T18:00:00Z", strategy: .iso8601)
+        #expect(kitchen.firstSlot(after: monday, preferredDay: nextSaturday) == (try Date("2027-01-16T11:00:00Z", strategy: .iso8601)))
         let fridayNight = try Date("2027-01-08T21:00:00Z", strategy: .iso8601)
         #expect(kitchen.firstSlot(after: fridayNight) == (try Date("2027-01-16T11:00:00Z", strategy: .iso8601)))
     }

@@ -107,7 +107,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     catch (e: ActivityNotFoundException) { CustomTabsIntent.Builder().build().launchUrl(this, "https://www.google.com/maps/search/?api=1&query=$lat,$lng".toUri()) }
 }
 
-@Composable fun BrowseScreen(icons: @Composable () -> Unit, onKitchen: (String) -> Unit) {
+@Composable fun BrowseScreen(icons: @Composable () -> Unit, onKitchen: (String, String?) -> Unit) {
     var postcode by rememberSaveable { mutableStateOf(Session.postcode) }
     var typed by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
@@ -137,25 +137,34 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
 
     var query by rememberSaveable { mutableStateOf("") }
     var onMap by rememberSaveable { mutableStateOf(false) }
-    var ready by rememberSaveable { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf(SearchMode.Any) }
+    val ready = mode == SearchMode.Ready
+    val delivers = mode == SearchMode.Delivery
+    var day by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingDay by rememberSaveable { mutableStateOf(false) }
+    if (choosingDay) ChooseDay(day, 0, 90, { choosingDay = false }) {
+        day = it
+        if (ready) mode = SearchMode.Any
+    }
     var favourites by rememberSaveable { mutableStateOf(false) }
     val token by Session.token.collectAsStateWithLifecycle()
     val onlyFavourites = favourites && token != null
-    var delivers by rememberSaveable { mutableStateOf(false) }
     var avoid by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     var diets by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
-    var nextOffset by remember { mutableStateOf<Int?>(null) }
+    // New filters start empty. Coming back to the app keeps the list on screen while it reloads, even offline.
+    val filterKeys = arrayOf(nearMe, postcode, query, mode, onlyFavourites, avoid, type, diets, day)
+    var kitchens by remember(*filterKeys) { mutableStateOf<List<Kitchen>?>(null) }
+    var nextOffset by remember(*filterKeys) { mutableStateOf<Int?>(null) }
     suspend fun load(offset: Int) {
-        fun filters() = arrayOf("postcode" to postcode.takeIf { !nearMe }, "lat" to here?.first, "lng" to here?.second, "query" to query, "deliveryOnly" to delivers, "readyNow" to ready, "favourites" to onlyFavourites, "radiusKm" to if (onlyFavourites) 50 else 8, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
+        fun filters() = arrayOf("postcode" to postcode.takeIf { !nearMe }, "lat" to here?.first, "lng" to here?.second, "query" to query, "day" to day, "deliveryOnly" to delivers, "readyNow" to ready, "favourites" to onlyFavourites, "radiusKm" to if (onlyFavourites) 50 else 8, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
         val asked = filters()
         val found = Session.call<KitchenList>("search_kitchens", *asked, "offset" to offset)
         if (!asked.contentEquals(filters())) return // the filters changed while this loaded
         kitchens = if (offset == 0) found.kitchens else (kitchens.orEmpty() + found.kitchens).distinctBy { it.id }
         nextOffset = found.nextOffset
     }
-    Refresh(nearMe, postcode, query, delivers, ready, onlyFavourites, avoid, type, diets) {
+    Refresh(*filterKeys) {
         delay(300)
         if (nearMe && here == null) try { here = context.findHere() } catch (e: ApiException) { problem = e.message; near(false); return@Refresh }
         load(0)
@@ -185,30 +194,38 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             }
         }
         Row(Modifier.edgeToEdge().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(ready, { ready = !ready }, { Text("Ready now") })
+            FilterChip(ready, { mode = mode.toggle(SearchMode.Ready); day = null }, { Text("Ready now · pickup") })
+            FilterChip(delivers, { mode = mode.toggle(SearchMode.Delivery) }, { Text("Delivers to me") })
+            FilterChip(day != null, { if (day == null) choosingDay = true else day = null },
+                { Text(day?.let { "${LocalDate.parse(it).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK))} ×" } ?: "Choose day") })
             if (token != null) FilterChip(favourites, { favourites = !favourites }, { Text("Favourites") })
             dietNames.forEach { name -> FilterChip(name in diets, { diets = if (name in diets) diets - name else diets + name }, { Text(name.capital()) }) }
-            FilterChip(delivers, { delivers = !delivers }, { Text("Delivers to me") })
             allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
         }
     }
-    if (onMap) { Column(Modifier.padding(20.dp, 12.dp)) { choices() }; KitchenMap(kitchens.orEmpty(), Modifier.weight(1f), onKitchen) }
+    if (onMap) { Column(Modifier.padding(20.dp, 12.dp)) { choices() }; KitchenMap(kitchens.orEmpty(), Modifier.weight(1f)) { onKitchen(it, day) } }
     else Page(top = 12.dp) {
         item { choices() }
         val found = kitchens
         if (found == null) item { Waiting() }
         else if (found.isEmpty() && ready) item { Heading("Nothing is ready right now"); Quiet("Tap the heart on a kitchen to hear when it has food to collect today.") }
+        else if (found.isEmpty() && day != null) item { Heading("No matches for $day"); TextButton({ choosingDay = true }) { Text("Try another day") } }
         else if (found.isEmpty() && onlyFavourites) item { Heading("No favourites here yet"); Quiet("Tap the heart on a kitchen to keep it here and get its alerts.") }
         else if (found.isEmpty()) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or another area.") }
         else items(found.size, { found[it].id }) { index ->
             val k = found[index]
-            Column(Modifier.fillMaxWidth().clickable { onKitchen(k.id) }.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().clickable { onKitchen(k.id, day) }.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
                 FoodPicture(k.bannerUrl, Modifier.fillMaxWidth().height(170.dp), k.dishes.firstOrNull()?.category, 24.dp)
                 Column { Text(k.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(k.dishes.take(3).joinToString { it.name }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 k.dishes.firstOrNull { it.bag != null }?.let { Text("Ready now: ${it.name}, ${pounds(it.pricePence)}. Collect ${it.bag!!.times}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
                 KitchenFacts(k, all = false)
+                if (!ready && !k.paused && k.dishes.any { it.bag == null }) k.slotFor(day)?.let { Quiet("From ${shortTime(it.toInstant().toString())}, subject to availability") }
             }
+        }
+        if (found?.isEmpty() == true) item {
+            if (query.isNotEmpty() || mode != SearchMode.Any || favourites || day != null || type != null) TextButton({ query = ""; mode = SearchMode.Any; favourites = false; day = null; type = null }) { Text("Show all nearby with my diet and allergen filters") }
+            TextButton({ near(false); Session.postcode = ""; postcode = "" }) { Text("Change area") }
         }
         nextOffset?.let { next -> item { Act("Show more kitchens", Modifier.padding(vertical = 14.dp), quiet = true) { load(next) } } }
     }
@@ -225,7 +242,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) { icons() }
 }
 
-@Composable fun KitchenScreen(id: String, onBack: () -> Unit) {
+@Composable fun KitchenScreen(id: String, day: String?, onBack: () -> Unit) {
     var kitchen by remember { mutableStateOf<Kitchen?>(null) }
     var reporting by rememberSaveable { mutableStateOf(false) }
     var report by rememberSaveable { mutableStateOf("") }
@@ -242,9 +259,9 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val touch = LocalHapticFeedback.current
     Problem(problem) { problem = null }
     val basket = Basket.current?.takeIf { it.kitchen.id == id }
-    fun put(dishId: String, count: Int) { Basket.current = (basket ?: Basket(k, emptyMap())).with(dishId, count) }
+    fun put(dishId: String, count: Int) { Basket.current = (basket ?: Basket(k, emptyMap(), day)).with(dishId, count) }
     replacing?.let { dishId ->
-        AlertDialog({ replacing = null }, { TextButton({ Basket.current = Basket(k, mapOf(dishId to 1)); replacing = null }) { Text("Start new basket") } },
+        AlertDialog({ replacing = null }, { TextButton({ Basket.current = Basket(k, mapOf(dishId to 1), day); replacing = null }) { Text("Start new basket") } },
             dismissButton = { TextButton({ replacing = null }) { Text("Keep basket") } },
             title = { Text("Start a new basket?") }, text = { Text(if (basket != null) "Food that is ready now needs its own order." else "Your basket has food from ${Basket.current?.kitchen?.name}. Each order goes to one kitchen.") })
     }
@@ -281,7 +298,9 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Title(k.name); Text(k.cuisine, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(k.about, Modifier.padding(vertical = 12.dp))
             KitchenFacts(k, all = true)
-            k.hygieneRating?.let { Text("Food hygiene rating: $it", Modifier.padding(top = 14.dp).fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)).padding(14.dp, 10.dp), fontWeight = FontWeight.SemiBold) }
+            if (sections.isEmpty()) Quiet("No dishes available. Follow this kitchen for updates.")
+            Quiet("The seller supplies the ingredients and allergen answers. Cross-contamination is possible.")
+            k.hygieneRating?.let { Text("Hygiene rating from the Food Standards Agency: $it", Modifier.padding(top = 14.dp).fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)).padding(14.dp, 10.dp), fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.height(12.dp))
         }
         stickyHeader {
@@ -312,6 +331,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                     Text(pounds(dish.pricePence), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (count > 0) Amount(dish.name, count, dish.most) { put(dish.id, it) }
                     else if (dish.most == 0) Text("Sold out")
+                    else if (k.paused && dish.bag == null) Text("Paused")
                     else Plus("Add ${dish.name} to basket") { if (Basket.current?.takes(dish, id) == false) replacing = dish.id else put(dish.id, 1) }
                 }
                 }
@@ -349,14 +369,15 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         try { val latest = Session.call<Kitchen>("get_kitchen", "kitchenId" to id); Basket.current = Basket.current?.updated(latest) } catch (_: ApiException) {}
     }
     val context = LocalContext.current
-    val first = remember { k.firstSlot() }
+    val first = remember(k, basket.preferredDay) { k.slotFor(basket.preferredDay) }
     var day by rememberSaveable { mutableStateOf((first?.toLocalDate() ?: LocalDate.now(ukTime)).toString()) }
     var time by rememberSaveable { mutableStateOf(first?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: k.openFrom) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var delivery by rememberSaveable { mutableStateOf(false) }
     var address by rememberSaveable { mutableStateOf("") }
     var postcode by rememberSaveable { mutableStateOf(Session.postcode) }
-    var allergy by rememberSaveable { mutableStateOf("") }
+    var allergy by rememberSaveable(id) { mutableStateOf("") }
+    var consent by rememberSaveable(id) { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf("") }
     var chosenWay by rememberSaveable { mutableStateOf("online") }
     val total = basket.subtotalPence + if (delivery) k.deliveryFeePence else 0
@@ -366,14 +387,16 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     val payWith = if (chosenWay in ways) chosenWay else ways.firstOrNull()
     Page(footer = {
         Column(Modifier.padding(20.dp, 8.dp)) {
+            if (k.paused && collect == null) Text("This kitchen has paused advance orders.")
             if (payWith == null) Text("This kitchen can't take this order right now.", Modifier.padding(bottom = 8.dp))
             if (token == null) Button({ signingIn = true }, Modifier.fillMaxWidth().heightIn(min = 56.dp), short <= 0, wide) { Text("Sign in to order", Modifier.weight(1f)); Text(pounds(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-            else Act(if (payWith == "online") "Continue to payment" else "Continue", Modifier.heightIn(min = 56.dp), payWith != null && short <= 0, amount = pounds(total)) {
+            else Act(if (payWith == "online") "Continue to payment" else "Continue", Modifier.heightIn(min = 56.dp), payWith != null && short <= 0 && (collect != null || (!k.paused && (allergy.isBlank() || consent))), amount = pounds(total)) {
                 val at = collect?.until ?: try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())).atZone(ukTime).toInstant().toString() } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
                 val order = Session.call<Order>(
                     "place_order", "kitchenId" to k.id, "items" to basket.counts.map { (dishId, count) -> mapOf("dishId" to dishId, "quantity" to count) },
                     "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at,
                     "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
+                    "allergyConsent" to consent.takeIf { collect == null && allergy.isNotBlank() },
                     "allergyNote" to allergy.ifBlank { null }.takeIf { collect == null }, "note" to note.ifBlank { null },
                 )
                 Basket.current = null; context.pay(order); onOrdered(order.id)
@@ -397,6 +420,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 }
                 HorizontalDivider()
             }
+            PolicyLinks()
             if (short > 0) Text("The minimum order here is ${pounds(k.minimumOrderPence)}. Add ${pounds(short)} more.", Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.Medium)
             if (collect != null) { Heading("When"); Text("Collect today, ${collect.times}", fontWeight = FontWeight.Bold); Quiet("This food is already made and can't be changed or cancelled. Check its allergens before you order. Home kitchens carry a cross-contamination risk.") }
             else {
@@ -422,7 +446,8 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Field("Time, such as 18:30", time) { time = it }
             Quiet("${k.days}, ${k.openFrom} to ${k.openTo} UK time, with ${k.noticeHours} hours' notice.")
             Heading("For the cook")
-            Field("Any allergies?", allergy, lines = 2) { allergy = it }
+            Field("Any allergies? (optional)", allergy, lines = 2) { allergy = it; consent = false }
+            if (allergy.isNotBlank()) Toggle("I agree to Nearmade storing my allergy note and sharing it with this kitchen for my order.", consent) { consent = it }
             Quiet("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.")
             Field("Note", note, lines = 2) { note = it }
             }
@@ -436,12 +461,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             }
         }
     }
-    if (picking) {
-        val picker = rememberDatePickerState(LocalDate.parse(day).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
-        DatePickerDialog({ picking = false }, {
-            TextButton({ picker.selectedDateMillis?.let { day = Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate().toString() }; picking = false }) { Text("Choose day") }
-        }) { DatePicker(picker) }
-    }
+    if (picking) ChooseDay(day, 0, 90, { picking = false }) { day = it }
 }
 
 @Composable fun OrdersScreen(onOrder: (String) -> Unit) {
@@ -523,4 +543,22 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     Line("Total", pounds(o.totalPence))
     o.allergyNote?.let { Text("Allergies: $it", fontWeight = FontWeight.Bold) }
     o.note?.let { Text("Note: $it") }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun ChooseDay(value: String?, minAhead: Long, maxAhead: Long, close: () -> Unit, choose: (String) -> Unit) {
+    val today = LocalDate.now(ukTime)
+    val first = today.plusDays(minAhead)
+    val last = today.plusDays(maxAhead)
+    val start = value?.let(LocalDate::parse)?.coerceIn(first, last) ?: first
+    val picker = rememberDatePickerState(start.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
+        selectableDates = object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = Instant.ofEpochMilli(utcTimeMillis).atOffset(ZoneOffset.UTC).toLocalDate() in first..last
+        })
+    DatePickerDialog(close, {
+        TextButton({
+            picker.selectedDateMillis?.let { choose(Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate().toString()) }
+            close()
+        }, enabled = picker.selectedDateMillis != null) { Text("Choose day") }
+    }, dismissButton = { TextButton(close) { Text("Cancel") } }) { DatePicker(picker) }
 }

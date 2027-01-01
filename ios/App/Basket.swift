@@ -5,6 +5,7 @@ import SwiftUI
     static let shared = Basket()
     private struct Saved: Codable { var kitchen: Kitchen, counts: [String: Int] }
 
+    private(set) var preferredDay: Date?
     private(set) var kitchen: Kitchen?
     private(set) var counts: [String: Int] = [:]
 
@@ -30,8 +31,9 @@ import SwiftUI
         return bag
     }
     /// Starts a new basket when the dish is from another kitchen.
-    func set(_ dishId: String, _ count: Int, from new: Kitchen) {
+    func set(_ dishId: String, _ count: Int, from new: Kitchen, preferredDay: Date? = nil) {
         if kitchen?.id != new.id { counts = [:] }
+        if counts.isEmpty || preferredDay != nil { self.preferredDay = preferredDay }
         kitchen = new; counts[dishId] = count == 0 ? nil : count
         save()
     }
@@ -43,7 +45,7 @@ import SwiftUI
     }
     func clear() { kitchen = nil; counts = [:]; save() }
     private func save() {
-        if counts.isEmpty { kitchen = nil }
+        if counts.isEmpty { kitchen = nil; preferredDay = nil }
         UserDefaults.standard.set(kitchen.flatMap { try? JSONEncoder().encode(Saved(kitchen: $0, counts: counts)) }, forKey: "basket")
     }
 }

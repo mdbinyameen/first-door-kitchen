@@ -46,6 +46,8 @@ test('a trial is for invited people, needs no documents and says orders are pret
   assert.match(page, /Place pretend order/)
   assert.doesNotMatch(page, /in cash/)
 
+  for (const path of ['/k/' + id, '/privacy', '/terms']) assert.match(await (await fetch(address(path))).text(), /This is a private trial/)
+
   await db.run("UPDATE kitchens SET status = 'suspended' WHERE id = ?", id)
   assert.equal((await ok('save_kitchen', kitchen, seller)).status, 'suspended')
 })
