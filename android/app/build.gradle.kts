@@ -16,7 +16,7 @@ android {
     namespace = "uk.co.nearmade"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
-        applicationId = "uk.co.nearmade.app"
+        applicationId = "com.nearmade.app"
         minSdk = 26
         targetSdk = 37
         versionName = version

@@ -77,7 +77,7 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 
 Alerts reach an Android phone through Firebase, even when the app is closed. Without these settings, they appear only inside the app.
 
-1. Create a Firebase project and add an Android app with the package name `uk.co.nearmade.app`. Leave Analytics off.
+1. Create a Firebase project and add an Android app with the package name `com.nearmade.app`. Leave Analytics off.
 2. Save its `google-services.json` in `android/app/`. Git ignores it. For releases, run `gh variable set GOOGLE_SERVICES_JSON < android/app/google-services.json`.
 3. In Project settings, under Service accounts, make a private key. Set the whole file as `FIREBASE_SERVICE_ACCOUNT` on the server. **This one is secret.**
 
@@ -126,7 +126,7 @@ Until Play is connected, step 4 attaches a debug APK to the release and skips Pl
 
 ### Connect Google Play once
 
-1. Create a Play Console app with the package name `uk.co.nearmade.app`.
+1. Create a Play Console app with the package name `com.nearmade.app`.
 2. Make an upload key and keep a backup outside this repository:
    `keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000`
 3. In Google Cloud, enable the Google Play Android Developer API and create a service account with a JSON key. In Play Console, invite that account and allow it to manage releases for this app.
