@@ -6,7 +6,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { allergenNames, answerTime, cancelUnanswered } from '../src/actions.ts'
+import { allergenNames, answerTime, cancelUnanswered, commissionFor } from '../src/actions.ts'
 import { writeDraft, type Draft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
 import { resetLink } from '../src/auth.ts'
@@ -600,4 +600,105 @@ test('request limits expire and isolate accounts', async () => {
   assert.throws(() => budget('one', 1, 100), /Too many/)
   budget('two', 1, 100)
   budget('one', 1, 60000)
+})
+
+test('one discount per order: the best of offers, a voucher and a full stamp card, and commission on the reduced price', async () => {
+  const shop = await account('offers-seller'), ann = await account('offers-ann'), ben = await account('offers-ben')
+  const kitchenId = (await ok('save_kitchen', { ...kitchen, name: 'Offer Kitchen', minimumOrderPence: 0 }, shop)).id
+  await db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01', freeOrdersLeft = 0 WHERE id = ?", kitchenId)
+  const dishId = (await ok('save_dish', { ...dish, portionsPerDay: 100 }, shop)).id
+  const want = (quantity = 1, extra = {}) => ({ kitchenId, items: [{ dishId, quantity }], fulfilment: 'pickup', ...extra })
+  const buy = async (who: string, quantity = 1, extra = {}) => ok('place_order', { ...want(quantity, extra), dueAt: '2027-02-05T18:00:00Z' }, who)
+  const finish = async (o: any, who: string) => {
+    await pay(o); await ok('respond_to_order', { orderId: o.id, accept: true }, shop)
+    for (const status of ['cooking', 'ready']) await ok('update_order_status', { orderId: o.id, status }, shop)
+    return ok('update_order_status', { orderId: o.id, status: 'completed', pin: (await ok('get_order', { orderId: o.id }, who)).pin }, shop)
+  }
+  const offer = (extra = {}) => ok('create_offer', { kind: 'percent', percent: 20, lastDay: '2027-02-28', orderLimit: 10, ...extra }, shop)
+  const seen = async (who?: string) => ok('get_kitchen', { kitchenId }, who)
+
+  await fails('create_offer', { kind: 'percent', percent: 60, lastDay: '2027-02-28', orderLimit: 1 }, shop, /50/)
+  await fails('create_offer', { kind: 'bogof', percent: 20, lastDay: '2027-02-28', orderLimit: 1 }, shop, /percent/)
+  await fails('create_offer', { kind: 'bogof', lastDay: '2026-12-31', orderLimit: 1 }, shop, /last day/)
+
+  // The limit counts unpaid orders, and a cancelled one gives its place back. A retry keeps its own.
+  const twenty = await offer({ orderLimit: 1 })
+  const first = await buy(ann)
+  assert.deepEqual([first.discountPence, first.discountLabel, first.totalPence], [160, '20% off', 640])
+  assert.equal((await buy(ann)).id, first.id)
+  assert.match(await (await fetch(first.paymentUrl)).text(), /20% off: −£1\.60.*Total £6\.40/s)
+  assert.equal((await ok('price_order', want(), ben)).discountPence, 0)
+  assert.deepEqual((await seen()).offers, [])
+  await ok('cancel_order', { orderId: first.id }, ann)
+  assert.deepEqual((await seen()).offers, [{ label: '20% off', lastDay: '2027-02-28' }])
+  assert.match(await (await fetch(`${base}/k/${kitchenId}`)).text(), /20% off<\/strong> until 28\/02\/2027/)
+  const done = await finish(await buy(ann), ann)
+  assert.deepEqual([done.totalPence, done.commissionPence], [640, 64])
+  await ok('end_offer', { offerId: twenty.id }, shop)
+  await fails('end_offer', { offerId: twenty.id }, shop, /not found/)
+
+  // Free delivery does not reduce the commission, because the fee was never part of it.
+  await offer({ kind: 'free_delivery', percent: undefined })
+  const sent = await buy(ann, 1, { fulfilment: 'delivery', deliveryAddress: '1 Road', deliveryPostcode: 'E17 9QT' })
+  assert.deepEqual([sent.discountPence, sent.totalPence], [200, 800])
+  assert.equal(await commissionFor({ db, now: () => clock } as any, { id: kitchenId, freeOrdersLeft: 0 }, (await db.get('SELECT * FROM orders WHERE id = ?', sent.id))!), 80)
+  await ok('cancel_order', { orderId: sent.id }, ann)
+
+  // Codes stay private, work once each, and lose to a better offer.
+  await offer({ kind: 'bogof', percent: undefined })
+  await offer({ percent: 30, code: 'eid30' })
+  await fails('create_offer', { kind: 'percent', percent: 10, lastDay: '2027-02-28', orderLimit: 1, code: 'EID30' }, shop, /already/)
+  assert.doesNotMatch(JSON.stringify(await seen(ann)), /EID30/)
+  assert.ok((await ok('get_my_kitchen', {}, shop)).sellerOffers.some((o: any) => o.code === 'EID30' && o.ordersLeft === 10))
+  await fails('place_order', { ...want(1, { code: 'NOPE' }), dueAt: '2027-02-05T18:00:00Z' }, ann, /does not work here/)
+  const two = await ok('price_order', want(2, { code: 'EID30' }), ann)
+  assert.deepEqual([two.discountPence, two.discountLabel], [800, 'Buy one, get one free'])
+  assert.match(two.codeNote, /Another offer/)
+  const coded = await buy(ann, 1, { code: ' eid30 ' })
+  assert.deepEqual([coded.discountPence, coded.discountLabel], [240, 'Code EID30: 30% off'])
+  await finish(coded, ann)
+  await fails('price_order', want(1, { code: 'EID30' }), ann, /already used/)
+  assert.equal((await ok('price_order', want(1, { code: 'EID30' }), ben)).discountPence, 240)
+  for (const o of (await ok('get_my_kitchen', {}, shop)).sellerOffers) await ok('end_offer', { offerId: o.id }, shop)
+
+  // Stamps start when the card is turned on, and a full card is spent once, even by two orders at the same moment.
+  clock = new Date(clock.getTime() + 60_000)
+  await ok('set_stamp_card', { on: true, ordersNeeded: 2, percent: 10 }, shop)
+  assert.deepEqual((await seen(ann)).stampCard, { needed: 2, percent: 10, stamps: 0 })
+  assert.equal((await seen()).stampCard.stamps, null)
+  await finish(await buy(ann), ann); await finish(await buy(ann, 2), ann)
+  assert.equal((await seen(ann)).stampCard.stamps, 2)
+  const both = await Promise.all([3, 4].map(n => buy(ann, n)))
+  assert.equal(both.filter(o => o.discountLabel === 'Stamp card: 10% off').length, 1)
+  assert.equal((await seen(ann)).stampCard.stamps, 0)
+  await ok('cancel_order', { orderId: both.find(o => o.discountPence)!.id }, ann)
+  assert.equal((await seen(ann)).stampCard.stamps, 2)
+  await ok('set_stamp_card', { on: false }, shop)
+  assert.equal((await seen(ann)).stampCard, null)
+
+  const money = await ok('get_money', { month: '2027-02' }, shop)
+  assert.equal(money.dishes[0].salesPence, money.salesPence) // pickups only, so dishes add up to what buyers paid
+})
+
+test('a seller who invites another gets 10 more free orders once, when the new kitchen completes its first order', async () => {
+  await db.run("UPDATE kitchens SET status = 'live' WHERE id = ?", kitchenId)
+  const code = (await ok('get_my_kitchen', {}, seller)).inviteCode
+  const left = async () => (await ok('get_my_kitchen', {}, seller)).freeOrdersLeft as number
+  const before = await left(), joiner = await account('invited')
+  await fails('save_kitchen', { ...kitchen, inviteCode: 'NOTACODE' }, joiner, /not found/)
+  const { id } = await ok('save_kitchen', { ...kitchen, name: 'Invited Kitchen', inviteCode: code.toLowerCase() }, joiner)
+  await fails('save_kitchen', { ...kitchen, inviteCode: code }, joiner, /first create/)
+  await db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01' WHERE id = ?", id)
+  const cake = (await ok('save_dish', dish, joiner)).id
+  const sell = async (who: string) => {
+    const o = await ok('place_order', { kitchenId: id, items: [{ dishId: cake, quantity: 1 }], fulfilment: 'pickup', dueAt: '2027-02-05T18:00:00Z' }, who)
+    await pay(o); await ok('respond_to_order', { orderId: o.id, accept: true }, joiner)
+    for (const status of ['cooking', 'ready']) await ok('update_order_status', { orderId: o.id, status }, joiner)
+    await ok('update_order_status', { orderId: o.id, status: 'completed', pin: (await ok('get_order', { orderId: o.id }, who)).pin }, joiner)
+  }
+  // Neither seller can earn it by ordering the food themselves.
+  await sell(joiner); await sell(seller)
+  assert.equal(await left(), before)
+  await sell(buyer); await sell(buyer)
+  assert.equal(await left(), before + 10)
 })

@@ -8,6 +8,7 @@ import './billing.ts'
 import './checks.ts'
 import './dishes.ts'
 import './money.ts'
+import './offers.ts'
 import './pantry.ts'
 
 const server = (process.env.NEARMADE_URL ?? 'http://localhost:8420').replace(/\/$/, '')

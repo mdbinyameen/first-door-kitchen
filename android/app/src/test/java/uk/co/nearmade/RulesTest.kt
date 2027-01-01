@@ -31,6 +31,13 @@ class RulesTest {
         assertEquals(emptyList<String>(), names("c") + names("chicken curry") + names("pizza"))
     }
 
+    @Test fun stampCardSaysWhatTheBuyerHas() {
+        assertEquals("5 completed orders earn 10% off the next one.", StampCard(5, 10).progress)
+        assertEquals("2 of 5 stamps. A full card takes 10% off your next order.", StampCard(5, 10, 2).progress)
+        assertEquals("Your stamp card is full: 10% off your next order.", StampCard(5, 10, 6).progress)
+        assertEquals("until 5 January", Offer("20% off", "2027-01-05").until)
+    }
+
     @Test fun amountsReadTheWaySellersBuyThem() {
         assertEquals(listOf("5 kg", "999.5 g", "1.25 litres", "12"), listOf(measured(5000.0, "g"), measured(999.5, "g"), measured(1250.0, "ml"), measured(12.0, "each")))
         assertEquals(1500.0, toUnits("1,5", Measure.Kg), 0.0)

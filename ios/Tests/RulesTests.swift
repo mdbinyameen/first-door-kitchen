@@ -25,6 +25,13 @@ struct RulesTests {
         #expect((common.matching("c") + common.matching("chicken curry") + common.matching("pizza")).isEmpty)
     }
 
+    @Test func stampCardSaysWhatTheBuyerHas() {
+        #expect(StampCard(needed: 5, percent: 10, stamps: nil).progress == "5 completed orders earn 10% off the next one.")
+        #expect(StampCard(needed: 5, percent: 10, stamps: 2).progress == "2 of 5 stamps. A full card takes 10% off your next order.")
+        #expect(StampCard(needed: 5, percent: 10, stamps: 6).progress == "Your stamp card is full: 10% off your next order.")
+        #expect(Offer(label: "20% off", lastDay: "2027-01-05").until == "until 5 January")
+    }
+
     @Test func deviceTokenUsesServerPrefixAndLeadingZeros() {
         #expect(Session.deviceToken(Data([0, 15, 255, 16])) == "apns:000fff10")
     }

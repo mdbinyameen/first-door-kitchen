@@ -90,7 +90,9 @@ internal fun List<Listing>.matching(typed: String): List<Listing> {
     val offersDelivery: Boolean, val deliveryRadiusKm: Double, val deliveryFeePence: Int, val minimumOrderPence: Int,
     val accepts: List<String> = listOf("online"), val payInPersonUpToPence: Int = 0,
     val paused: Boolean = false, val pausedUntilDay: String? = null, val hygieneRating: String? = null, val documentsProvided: Boolean = false, val rating: Double? = null, val reviewCount: Int, val following: Boolean, val dishes: List<Dish>, val reviews: List<Review> = emptyList(),
+    val offers: List<Offer> = emptyList(), val stampCard: StampCard? = null,
     // Only sent to the kitchen's owner.
+    val sellerOffers: List<SellerOffer> = emptyList(), val inviteCode: String? = null,
     val status: String? = null, val address: String? = null, val postcode: String? = null,
     val documentsExpire: String? = null, val registeredName: String = "", val waitingFor: List<String> = emptyList(), val documents: List<String> = emptyList(),
     val freeOrdersLeft: Int = 0, val owedPence: Int = 0, val owedLimitPence: Int = Int.MAX_VALUE,
@@ -135,7 +137,7 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
 
 @Serializable data class Order(
     val id: String, val kitchenId: String, val kitchenName: String, val status: String, val payment: String, val payWith: String = "online", val pin: String? = null, val fulfilment: String, val dueAt: String,
-    val items: List<OrderItem>, val deliveryFeePence: Int, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
+    val items: List<OrderItem>, val deliveryFeePence: Int, val discountPence: Int = 0, val discountLabel: String? = null, val totalPence: Int, val note: String? = null, val allergyNote: String? = null,
     val reason: String? = null, val paymentUrl: String? = null, val pickup: Pickup? = null, val courier: Courier? = null,
     val buyerName: String? = null, val deliveryAddress: String? = null, val reviewed: Boolean, val answerBy: String? = null, val kitchenPhotoUrl: String? = null, val collectFrom: String? = null,
 ) {
