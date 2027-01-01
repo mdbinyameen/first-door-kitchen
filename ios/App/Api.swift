@@ -165,6 +165,7 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
         Keychain.write(result.token)
         token = result.token
     }
+    func forgotPassword(email: String) async throws { let _: Done = try await send("auth/forgot", ["email": email]) }
     func signOut() { Keychain.write(nil); token = nil; updates = nil }
     func deleteAccount(email: String, password: String) async throws {
         let _: Done = try await send("auth/delete-account", ["email": email, "password": password])

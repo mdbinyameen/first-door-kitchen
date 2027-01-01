@@ -4,6 +4,7 @@ import { runBilling } from './billing.ts'
 import { runChecks } from './checks.ts'
 import { openDb } from './db.ts'
 import { seedDemo } from './demo.ts'
+import { resendEmail } from './email.ts'
 import { firebasePush, sendAlerts } from './push.ts'
 import { stripePayments } from './stripe.ts'
 
@@ -21,9 +22,13 @@ if (trial && (STRIPE_SECRET_KEY || process.env.NEARMADE_DEMO)) throw new Error('
 
 const push = process.env.FIREBASE_SERVICE_ACCOUNT ? firebasePush(process.env.FIREBASE_SERVICE_ACCOUNT) : undefined
 
+const { EMAIL_API_KEY, EMAIL_FROM } = process.env
+if (EMAIL_API_KEY && !EMAIL_FROM) throw new Error('Set EMAIL_FROM, such as "Nearmade <hello@your-domain>".')
+const sendEmail = EMAIL_API_KEY ? resendEmail(EMAIL_API_KEY, EMAIL_FROM!) : undefined
+
 const db = await openDb()
 if (process.env.NEARMADE_DEMO) await seedDemo(db, baseUrl)
-const server = createApp({ db, baseUrl, payments, trial, push })
+const server = createApp({ db, baseUrl, payments, trial, push, sendEmail })
 const everyMinute = async () => {
   await cancelUnanswered(server.context()).catch(error => console.error('Unanswered orders were not checked:', error))
   await runChecks(server.context()).catch(error => console.error('Kitchens were not checked:', error))

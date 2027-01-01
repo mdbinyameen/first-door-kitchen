@@ -6,7 +6,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import * as z from 'zod/v4'
 import { ActionError, actions, orderForPayment, payOrder, runAction, type Context, type Scope, type User } from './actions.ts'
-import { accessLife, challengeFor, checkPassword, consume, deleteAccount, issue, resetPassword, signIn, signUp, userFor } from './auth.ts'
+import { accessLife, challengeFor, checkPassword, confirmEmail, consume, deleteAccount, forgotPassword, issue, requireConfirmedEmail, resetPassword, signIn, signUp, userFor } from './auth.ts'
 import { paymentEvent, startPayment } from './billing.ts'
 import { findFoodBusinesses as searchHygieneList } from './checks.ts'
 import './money.ts'
@@ -14,10 +14,11 @@ import './pantry.ts'
 import type { Payments } from './stripe.ts'
 import { writeDraft as askClaude, writeRecipe as askForRecipe, readBill as askAboutBill } from './ai.ts'
 import type { Db } from './db.ts'
+import type { SendEmail } from './email.ts'
 import { readPhoto } from './photo.ts'
 
 const compress = promisify(gzip)
-type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; findFoodBusinesses?: Context['findFoodBusinesses']; payments?: Payments; /** The only emails that can join. Turns on trial mode. */ trial?: string[]; push?: Context['push'] }
+type Options = { db: Db; baseUrl: string; now?: () => Date; findPostcode?: Context['findPostcode']; writeDraft?: Context['writeDraft']; writeRecipe?: Context['writeRecipe']; readBill?: Context['readBill']; findFoodBusinesses?: Context['findFoodBusinesses']; payments?: Payments; /** The only emails that can join. Turns on trial mode. */ trial?: string[]; push?: Context['push']; /** Missing turns off email checks and "Forgot password?". */ sendEmail?: SendEmail }
 
 async function lookUpPostcode(postcode: string) {
   const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(postcode.trim())}`, { signal: AbortSignal.timeout(8000) })
@@ -62,8 +63,10 @@ async function readBody(req: IncomingMessage, limit = 200_000) {
   throw new ActionError('Send a JSON object.')
 }
 
-export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, findFoodBusinesses = searchHygieneList, payments, trial, push }: Options) {
-  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, findFoodBusinesses, payments, trial: !!trial, push, user })
+export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = lookUpPostcode, writeDraft = askClaude, writeRecipe = askForRecipe, readBill = askAboutBill, findFoodBusinesses = searchHygieneList, payments, trial, push, sendEmail }: Options) {
+  const context = (user?: User): Context => ({ db, baseUrl, now, findPostcode, writeDraft, writeRecipe, readBill, findFoodBusinesses, payments, trial: !!trial, push, user,
+    // A trial lets in invited addresses only, and they may be made up.
+    ...(sendEmail && !trial && user && { requireEmail: () => requireConfirmedEmail(db, baseUrl, sendEmail, user.id) }) })
   const resourceUrl = `${baseUrl}/.well-known/oauth-protected-resource`
 
   const mcp = toNodeHandler(createMcpHandler(({ authInfo }) => {
@@ -230,6 +233,13 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
         <button>Save password</button></form>`))
     }
 
+    if (path.startsWith('/confirm/')) {
+      // Mail scanners open links, so only the button confirms.
+      if (!post) return send(res, 200, page('Confirm your email', '<form method="post"><button>Confirm</button></form>'))
+      try { await confirmEmail(db, path.slice(9)) } catch (error) { if (!(error instanceof ActionError)) throw error; return send(res, error.status, page('This did not work', `<p>${escape(error.message)}</p>`)) }
+      return send(res, 200, page('Email confirmed', '<p>Go back to the app and carry on.</p>'))
+    }
+
     if (path.startsWith('/pay/')) {
       const payToken = path.slice(5)
       let problem = ''
@@ -260,6 +270,12 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       const body = await readBody(req)
       if (path === '/auth/sign-up' && trial && !trial.includes(String(body.email ?? '').trim().toLowerCase())) throw new ActionError('This is a private trial. Ask us for an invitation.', 403)
       if (path === '/auth/sign-up') return send(res, 200, await signUp(db, body))
+      if (path === '/auth/forgot') {
+        if (!sendEmail) throw new ActionError("We can't send emails yet. Ask us for a link to choose a new password.", 503)
+        // Not awaited: the time taken would show whether the account exists.
+        forgotPassword(db, baseUrl, sendEmail, body.email).catch(error => console.error('A password email was not sent:', error))
+        return send(res, 200, { sent: true })
+      }
       if (path === '/auth/sign-in') return send(res, 200, await signIn(db, body))
       if (path === '/auth/device') {
         const user = await userFor(db, req.headers.authorization)

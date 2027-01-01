@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util'
 import { ActionError, type Scope, type User } from './actions.ts'
 import type { Db } from './db.ts'
+import type { SendEmail } from './email.ts'
 import { removePhoto } from './photo.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: string, length: number) => Promise<Buffer>
@@ -9,7 +10,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('base6
 const appSession = 90 * 86400_000
 export const accessLife = 3600_000
 
-export type Kind = 'app' | 'access' | 'refresh' | 'code' | 'reset'
+export type Kind = 'app' | 'access' | 'refresh' | 'code' | 'reset' | 'confirm'
 type TokenRow = { userId: string; kind: Kind; clientId: string; scopes: string; expiresAt: number; redirectUri: string | null; challenge: string | null }
 
 export async function issue(db: Db, kind: Kind, userId: string, clientId: string, scopes: Scope[], life: number, code?: { redirectUri: string; challenge: string }) {
@@ -20,8 +21,8 @@ export async function issue(db: Db, kind: Kind, userId: string, clientId: string
   return token
 }
 
-/** Codes, refresh tokens and reset links work once, so they are deleted as they are read. */
-export function consume(db: Db, token: string, kind: 'code' | 'refresh' | 'reset') {
+/** Codes, refresh tokens and emailed links work once, so they are deleted as they are read. */
+export function consume(db: Db, token: string, kind: 'code' | 'refresh' | 'reset' | 'confirm') {
   return db.get('DELETE FROM tokens WHERE hash = ? AND kind = ? AND expiresAt > ? RETURNING *', hash(token), kind, Date.now()) as Promise<TokenRow | undefined>
 }
 
@@ -73,12 +74,56 @@ export async function signIn(db: Db, input: Record<string, unknown>) {
   return { token: await issue(db, 'app', user.id, 'app', user.isAdmin ? ['order', 'kitchen', 'admin'] : ['order', 'kitchen'], appSession) }
 }
 
-/** A link that lets one person choose a new password, once, within a day. A new link replaces the last one. */
+const linkLife = 86400_000
+/** A link that works once, within a day. A new link replaces the last one. */
+async function newLink(db: Db, baseUrl: string, kind: 'reset' | 'confirm', userId: string, from: 'app' | 'email') {
+  await db.run('DELETE FROM tokens WHERE userId = ? AND kind = ?', userId, kind)
+  return `${baseUrl}/${kind}/${await issue(db, kind, userId, from, [], linkLife)}`
+}
+
+/** For staff: a link that lets one person choose a new password. */
 export async function resetLink(db: Db, baseUrl: string, email: string) {
   const user = await db.get('SELECT id FROM users WHERE email = ?', email.trim().toLowerCase())
   if (!user) throw new ActionError('No account with that email.', 404)
-  await db.run("DELETE FROM tokens WHERE userId = ? AND kind = 'reset'", user.id)
-  return `${baseUrl}/reset/${await issue(db, 'reset', user.id, 'app', [], 86400_000)}`
+  return newLink(db, baseUrl, 'reset', user.id, 'app')
+}
+
+const emails = {
+  reset: { subject: 'Choose a new Nearmade password', text: (link: string) => `Open this link to choose a new password. It works once, within a day.\n\n${link}\n\nIf you did not ask for this, ignore this email. Your password stays the same.` },
+  confirm: { subject: 'Confirm your email for Nearmade', text: (link: string) => `Open this link to confirm your email. It works once, within a day.\n\n${link}\n\nIf you did not create a Nearmade account, ignore this email.` },
+}
+/** At most one of each kind every 5 minutes, so nobody can flood an inbox. */
+async function emailLink(db: Db, baseUrl: string, send: SendEmail, kind: 'reset' | 'confirm', user: { id: string; email: string }) {
+  if (await db.get("SELECT 1 FROM tokens WHERE userId = ? AND kind = ? AND clientId = 'email' AND expiresAt > ?", user.id, kind, Date.now() + linkLife - 5 * 60_000)) return
+  const link = await newLink(db, baseUrl, kind, user.id, 'email')
+  try { await send(user.email, emails[kind].subject, emails[kind].text(link)) } catch (error) {
+    // Without this, the person would wait 5 minutes for an email that never left.
+    await db.run('DELETE FROM tokens WHERE userId = ? AND kind = ?', user.id, kind)
+    throw error
+  }
+}
+
+/** Sends a link if the account exists. The caller must answer the same either way, so nobody can test who has an account. */
+export async function forgotPassword(db: Db, baseUrl: string, send: SendEmail, email: unknown) {
+  const user = await db.get('SELECT id, email FROM users WHERE email = ?', String(email ?? '').trim().toLowerCase()) as { id: string; email: string } | undefined
+  if (user) await emailLink(db, baseUrl, send, 'reset', user)
+}
+
+/** Stops here until the person has opened the link we emailed, and sends it again if needed. */
+export async function requireConfirmedEmail(db: Db, baseUrl: string, send: SendEmail, userId: string) {
+  const user = await db.get('SELECT id, email, emailConfirmedAt FROM users WHERE id = ?', userId) as { id: string; email: string; emailConfirmedAt: number | null }
+  if (user.emailConfirmedAt) return
+  try { await emailLink(db, baseUrl, send, 'confirm', user) } catch (error) {
+    console.error('A confirmation email was not sent:', error)
+    throw new ActionError("Confirm your email first. We couldn't send the link just now. Try again in a minute.", 503)
+  }
+  throw new ActionError(`Confirm your email first. Open the link we sent to ${user.email}, then try again.`, 403)
+}
+
+export async function confirmEmail(db: Db, token: string) {
+  const link = await consume(db, token, 'confirm')
+  if (!link) throw new ActionError('This link has expired or was already used. Try again in the app to get a new one.', 410)
+  await db.run('UPDATE users SET emailConfirmedAt = ? WHERE id = ?', Date.now(), link.userId)
 }
 
 /** Signs out every device and assistant, in case someone else had the old password. */
@@ -88,6 +133,8 @@ export async function resetPassword(db: Db, token: string, password: unknown) {
     const link = await consume(db, token, 'reset')
     if (!link) throw new ActionError('This link has expired or was already used. Ask us for a new one.', 410)
     await db.run('UPDATE users SET password = ? WHERE id = ?', stored, link.userId)
+    // Opening a link we emailed also proves the address. A link made by staff does not.
+    if (link.clientId === 'email') await db.run('UPDATE users SET emailConfirmedAt = ? WHERE id = ?', Date.now(), link.userId)
     await db.run('DELETE FROM tokens WHERE userId = ?', link.userId)
     await db.run('DELETE FROM devices WHERE userId = ?', link.userId)
     await db.run('DELETE FROM signInFailures WHERE email = (SELECT email FROM users WHERE id = ?)', link.userId)

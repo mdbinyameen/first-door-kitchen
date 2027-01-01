@@ -52,6 +52,7 @@ object Session {
         val result = Json.parseToJsonElement(send(if (name == null) "auth/sign-in" else "auth/sign-up", *fields)) as JsonObject
         keep(result.getValue("token").jsonPrimitive.content)
     }
+    suspend fun forgotPassword(email: String) { send("auth/forgot", "email" to email) }
     suspend fun deleteAccount(email: String, password: String) { send("auth/delete-account", "email" to email, "password" to password); signOut() }
     fun signOut() { keep(null); Alerts.stop(app) }
     private fun keep(value: String?) { prefs.edit { putString("token", value) }; token.value = value }
