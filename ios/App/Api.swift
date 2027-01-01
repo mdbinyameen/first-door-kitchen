@@ -39,6 +39,16 @@ nonisolated struct Listing: Codable, Sendable {
     var name: String, description: String, ingredients: String, category: String, diets: [String], pricePence: Int?, portionsPerDay: Int?
     var allergensToCheck: [Check], questions: [String]
 }
+nonisolated struct ListingList: Codable, Sendable { var dishes: [Listing] }
+extension [Listing] {
+    /// Dishes whose name has every word typed so far. None once the name is complete.
+    nonisolated func matching(_ typed: String) -> [Listing] {
+        let name = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        guard name.count >= 2, !contains(where: { $0.name.lowercased() == name }) else { return [] }
+        let words = name.split(separator: " ")
+        return Array(filter { dish in words.allSatisfy { dish.name.lowercased().contains($0) } }.prefix(4))
+    }
+}
 
 /// Food that is ready to collect today.
 nonisolated struct Bag: Codable, Hashable, Sendable {

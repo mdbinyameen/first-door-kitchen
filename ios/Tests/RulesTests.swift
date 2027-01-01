@@ -18,6 +18,13 @@ struct RulesTests {
         #expect(filter.method == .delivery && filter.day == nil)
     }
 
+    @Test func dishSuggestionsMatchEveryWordAndStopWhenTheNameIsComplete() {
+        let common = ["Chicken biryani", "Chicken curry", "Vegetable biryani"].map { Listing(name: $0, description: "", ingredients: "", category: "meals", diets: [], pricePence: nil, portionsPerDay: nil, allergensToCheck: [], questions: []) }
+        #expect(common.matching("Biry").map(\.name) == ["Chicken biryani", "Vegetable biryani"])
+        #expect(common.matching("biryani chick ").map(\.name) == ["Chicken biryani"])
+        #expect((common.matching("c") + common.matching("chicken curry") + common.matching("pizza")).isEmpty)
+    }
+
     @Test func deviceTokenUsesServerPrefixAndLeadingZeros() {
         #expect(Session.deviceToken(Data([0, 15, 255, 16])) == "apns:000fff10")
     }

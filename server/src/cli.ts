@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises'
 import { actions } from './actions.ts'
 import './billing.ts'
 import './checks.ts'
+import './dishes.ts'
 import './money.ts'
 import './pantry.ts'
 

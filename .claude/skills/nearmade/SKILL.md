@@ -27,6 +27,7 @@ Every feature is one `action(name, scope, readOnly, description, input, run)` on
 | `pantry.ts`, `stock.ts` | Stock, recipes, party estimates |
 | `money.ts` | Bills, costs, monthly profit |
 | `ai.ts` | Listing drafts, recipes and bill reading with Claude |
+| `dishes.ts` | Common dishes that fill in the dish form. They remind about allergens and never answer one |
 | `auth.ts` | Sign-in, OAuth for assistants, account deletion |
 | `db.ts` | Schema and database access |
 | `push.ts` | Alerts to phones through APNs and Firebase, from the `notifications` table |

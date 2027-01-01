@@ -53,6 +53,13 @@ fun String.capital(): String = replaceFirstChar(Char::uppercase)
     val name: String, val description: String, val ingredients: String, val category: String, val diets: List<String>,
     val pricePence: Int? = null, val portionsPerDay: Int? = null, val allergensToCheck: List<AllergenHint>, val questions: List<String>,
 )
+@Serializable data class ListingList(val dishes: List<Listing>)
+/** Dishes whose name has every word typed so far. None once the name is complete. */
+internal fun List<Listing>.matching(typed: String): List<Listing> {
+    val words = typed.trim().lowercase().split(" ").filter { it.isNotEmpty() }
+    if (typed.trim().length < 2 || any { it.name.equals(typed.trim(), ignoreCase = true) }) return emptyList()
+    return filter { dish -> words.all { it in dish.name.lowercase() } }.take(4)
+}
 @Serializable data class AllergenHint(val allergen: String, val reason: String)
 
 /** Food that is ready to collect today. */

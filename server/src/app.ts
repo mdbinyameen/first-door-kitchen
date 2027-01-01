@@ -11,6 +11,7 @@ import { ActionError, actions, orderForPayment, payOrder, runAction, type Contex
 import { accountAction, accessLife, challengeFor, checkPassword, confirmEmail, consume, deleteAccount, forgotPassword, issue, requireConfirmedEmail, resetPassword, signIn, signUp, userFor } from './auth.ts'
 import { paymentEvent, startPayment } from './billing.ts'
 import { findFoodBusinesses as searchHygieneList } from './checks.ts'
+import './dishes.ts'
 import './money.ts'
 import './pantry.ts'
 import type { Payments } from './stripe.ts'
