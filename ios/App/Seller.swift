@@ -452,6 +452,7 @@ struct DishForm: View {
     @State private var type = FoodType.meals
     @State private var diets: Set<String> = []
     @State private var listing: Listing?
+    @State private var common: [Listing] = []
     @State private var listingChecked = false
     @State private var problem: String?
     @State private var name = ""
@@ -474,7 +475,12 @@ struct DishForm: View {
                 TextField("What it is, price, how many", text: $notes, axis: .vertical).focused($typing)
                 ActionButton(title: "Write the listing for me", problem: $problem, work: write).disabled(photo == nil && notes.trimmingCharacters(in: .whitespaces).isEmpty)
             } header: { Text("Quick start") } footer: { Text("Your photo and words go to Claude, an AI service, which drafts the form below. You check it, and you answer the allergens.") }
-            Section { TextField("Dish name", text: $name); TextField("Description", text: $about, axis: .vertical)
+            let matches = common.matching(name)
+            Section {
+                TextField("Dish name", text: $name)
+                ForEach(matches, id: \.name) { match in Button(match.name, systemImage: "text.badge.plus") { fill(match) }.accessibilityHint("Fills in the form with its usual ingredients") }
+            } footer: { if !matches.isEmpty { Text("Tap one to fill in the form with its usual ingredients. You then correct them and answer the allergens.") } }
+            Section { TextField("Description", text: $about, axis: .vertical)
                 LabeledContent("Price") { TextField("£", value: $price, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
                 Stepper("\(portions) portions a day", value: $portions, in: 1...1000)
                 TextField("All ingredients", text: $ingredients, axis: .vertical)
@@ -511,6 +517,8 @@ struct DishForm: View {
             type = FoodType(rawValue: dish.category) ?? .meals; diets = Set(dish.diets)
         }
         .failure($problem)
+        // Only a shortcut, so the form works without it.
+        .task { if dish == nil, let list: ListingList = try? await session.call("list_common_dishes") { common = list.dishes } }
         // A changed recipe makes the old allergen answers unreliable, so they are cleared.
         .onChange(of: ingredients) { old, _ in if !old.isEmpty { answers = [:]; noneConfirmed = false } }
     }
@@ -520,7 +528,9 @@ struct DishForm: View {
         let words = notes.trimmingCharacters(in: .whitespaces)
         if !words.isEmpty { input["notes"] = words }
         if let photo { input["photo"] = photo.base64EncodedString() }
-        let made: Listing = try await session.call("draft_dish", input)
+        fill(try await session.call("draft_dish", input))
+    }
+    private func fill(_ made: Listing) {
         name = made.name; about = made.description; ingredients = made.ingredients
         type = FoodType(rawValue: made.category) ?? type; diets = Set(made.diets)
         if let value = made.pricePence { price = Double(value) / 100 }

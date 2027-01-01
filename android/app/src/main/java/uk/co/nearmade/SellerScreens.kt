@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -425,6 +427,15 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     var detail by rememberSaveable { mutableStateOf(dish?.allergenDetail.orEmpty()) }
     var noneConfirmed by rememberSaveable { mutableStateOf(false) }
     val unanswered = allergenNames.count { it !in answers }
+    var common by remember { mutableStateOf(emptyList<Listing>()) }
+    // Only a shortcut, so the form works without it.
+    LaunchedEffect(Unit) { if (dish == null) try { common = Session.call<ListingList>("list_common_dishes").dishes } catch (_: ApiException) {} }
+    val fill = { made: Listing ->
+        name = made.name; about = made.description; ingredients = made.ingredients; type = made.category; diets = made.diets
+        made.pricePence?.let { cost = price(it) }; made.portionsPerDay?.let { portions = it }
+        answers = emptyMap(); noneConfirmed = false; listingChecked = false
+        hints = made.allergensToCheck.associate { it.allergen to it.reason }; questions = made.questions
+    }
     val allClear = unanswered == 0 && answers.values.all { it == "does_not_contain" }
     Page {
         item {
@@ -435,15 +446,17 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Heading("Quick start")
             Field("What it is, the price and how many you make", notes, lines = 2) { notes = it }
             Act("Write the listing for me", enabled = photo != null || notes.isNotBlank()) {
-                val made = Session.call<Listing>("draft_dish", "photo" to photo?.base64(), "notes" to notes.trim().ifEmpty { null })
-                name = made.name; about = made.description; ingredients = made.ingredients; type = made.category; diets = made.diets
-                made.pricePence?.let { cost = price(it) }; made.portionsPerDay?.let { portions = it }
-                answers = emptyMap(); noneConfirmed = false; listingChecked = false
-                hints = made.allergensToCheck.associate { it.allergen to it.reason }; questions = made.questions
+                fill(Session.call<Listing>("draft_dish", "photo" to photo?.base64(), "notes" to notes.trim().ifEmpty { null }))
             }
             Quiet("Your photo and words go to Claude, an AI service, which drafts the form below. You check it, and you answer the allergens.")
             Heading("Details")
-            Field("Dish name", name) { name = it }; Field("Description", about, lines = 2) { about = it }
+            Field("Dish name", name) { name = it }
+            val matches = common.matching(name)
+            if (matches.isNotEmpty()) {
+                Quiet("Tap one to fill in the form with its usual ingredients. You then correct them and answer the allergens.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { matches.forEach { AssistChip({ fill(it) }, { Text(it.name) }) } }
+            }
+            Field("Description", about, lines = 2) { about = it }
             Field("Price in pounds", cost, keyboard = KeyboardType.Decimal) { cost = it }
             Counter("$portions portions a day", portions, 1..1000) { portions = it }
             // A changed recipe makes the old allergen answers unreliable, so they are cleared.

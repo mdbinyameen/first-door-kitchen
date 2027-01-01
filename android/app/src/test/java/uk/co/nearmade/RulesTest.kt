@@ -24,6 +24,13 @@ class RulesTest {
         assertEquals("18:00 to 19:00", Basket(kitchen.copy(dishes = listOf(early, late)), mapOf("x" to 1, "y" to 1)).collect!!.times)
     }
 
+    @Test fun dishSuggestionsMatchEveryWordAndStopWhenTheNameIsComplete() {
+        val common = listOf("Chicken biryani", "Chicken curry", "Vegetable biryani").map { Listing(it, "", "", "meals", emptyList(), allergensToCheck = emptyList(), questions = emptyList()) }
+        fun names(typed: String) = common.matching(typed).map { it.name }
+        assertEquals(listOf("Chicken biryani", "Vegetable biryani"), names("Biry")); assertEquals(listOf("Chicken biryani"), names("biryani chick "))
+        assertEquals(emptyList<String>(), names("c") + names("chicken curry") + names("pizza"))
+    }
+
     @Test fun stampCardSaysWhatTheBuyerHas() {
         assertEquals("5 completed orders earn 10% off the next one.", StampCard(5, 10).progress)
         assertEquals("2 of 5 stamps. A full card takes 10% off your next order.", StampCard(5, 10, 2).progress)
