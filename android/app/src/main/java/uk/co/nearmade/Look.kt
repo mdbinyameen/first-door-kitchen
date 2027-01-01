@@ -55,6 +55,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -65,12 +70,16 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+/** Headings only. Body text keeps the phone's own font. */
+@OptIn(ExperimentalTextApi::class)
+private val headings = FontFamily(listOf(FontWeight.Normal, FontWeight.Bold, FontWeight.ExtraBold).map { Font(R.font.bricolage_grotesque, it, variationSettings = FontVariation.Settings(it, FontStyle.Normal)) })
+
 /** A step smaller than the Android defaults, so more food fits on a screen. Sizes still follow the phone's text setting. */
 private val smaller = Typography().run {
     fun TextStyle.of(size: Int, line: Int) = copy(fontSize = size.sp, lineHeight = line.sp, letterSpacing = 0.sp)
     copy(
-        displaySmall = displaySmall.of(34, 37), headlineLarge = headlineLarge.of(30, 34), headlineMedium = headlineMedium.of(26, 30),
-        titleLarge = titleLarge.of(19, 24), titleMedium = titleMedium.of(15, 20), bodyLarge = bodyLarge.of(14, 20), bodyMedium = bodyMedium.of(13, 18), labelLarge = labelLarge.of(13, 18),
+        displaySmall = displaySmall.of(34, 37).copy(fontFamily = headings), headlineLarge = headlineLarge.of(30, 34).copy(fontFamily = headings), headlineMedium = headlineMedium.of(26, 30).copy(fontFamily = headings),
+        titleLarge = titleLarge.of(19, 24).copy(fontFamily = headings), titleMedium = titleMedium.of(15, 20), bodyLarge = bodyLarge.of(14, 20), bodyMedium = bodyMedium.of(13, 18), labelLarge = labelLarge.of(13, 18),
     )
 }
 

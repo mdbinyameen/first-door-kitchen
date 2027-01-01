@@ -136,6 +136,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var onMap by rememberSaveable { mutableStateOf(false) }
     var ready by rememberSaveable { mutableStateOf(false) }
     var favourites by rememberSaveable { mutableStateOf(false) }
     val token by Session.token.collectAsStateWithLifecycle()
@@ -166,31 +167,34 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Change area") { near(false); Session.postcode = ""; postcode = "" }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Title(if (nearMe) "Near you" else "Near $postcode", Modifier.weight(1f, fill = false)); Icon(painterResource(R.drawable.ic_expand_more), null)
                 }
+                if (BuildConfig.HAS_MAP) RoundButton(if (onMap) R.drawable.ic_list else R.drawable.ic_map, if (onMap) "List" else "Map") { onMap = !onMap }
                 icons()
             }
         }
         TextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Dish, cuisine or kitchen") }, leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) }, singleLine = true, shape = wide,
             colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
     }
-    Page(top = 12.dp) {
-        item {
-            Row(Modifier.fillMaxWidth().selectableGroup()) {
-                foodTypes.forEach { (key, picture, label) ->
-                    val on = type == key
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).selectable(on) { type = if (on) null else key }.semantics(mergeDescendants = true) { contentDescription = label }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(painterResource(picture), null, Modifier.size(64.dp).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape).padding(4.dp))
-                        Text(label.substringBefore(' '), Modifier.clearAndSetSemantics {}, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-                    }
+    val choices: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            foodTypes.forEach { (key, picture, label) ->
+                val on = type == key
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).selectable(on) { type = if (on) null else key }.semantics(mergeDescendants = true) { contentDescription = label }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(painterResource(picture), null, Modifier.size(64.dp).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape).padding(4.dp))
+                    Text(label.substringBefore(' '), Modifier.clearAndSetSemantics {}, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 }
             }
-            Row(Modifier.edgeToEdge().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(ready, { ready = !ready }, { Text("Ready now") })
-                if (token != null) FilterChip(favourites, { favourites = !favourites }, { Text("Favourites") })
-                dietNames.forEach { name -> FilterChip(name in diets, { diets = if (name in diets) diets - name else diets + name }, { Text(name.capital()) }) }
-                FilterChip(delivers, { delivers = !delivers }, { Text("Delivers to me") })
-                allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
-            }
         }
+        Row(Modifier.edgeToEdge().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(ready, { ready = !ready }, { Text("Ready now") })
+            if (token != null) FilterChip(favourites, { favourites = !favourites }, { Text("Favourites") })
+            dietNames.forEach { name -> FilterChip(name in diets, { diets = if (name in diets) diets - name else diets + name }, { Text(name.capital()) }) }
+            FilterChip(delivers, { delivers = !delivers }, { Text("Delivers to me") })
+            allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
+        }
+    }
+    if (onMap) { Column(Modifier.padding(20.dp, 12.dp)) { choices() }; KitchenMap(kitchens.orEmpty(), Modifier.weight(1f), onKitchen) }
+    else Page(top = 12.dp) {
+        item { choices() }
         val found = kitchens
         if (found == null) item { Waiting() }
         else if (found.isEmpty() && ready) item { Heading("Nothing is ready right now"); Quiet("Tap the heart on a kitchen to hear when it has food to collect today.") }

@@ -16,6 +16,11 @@ extension Color {
     static let card = adaptive(0xFFFFFF, 0x2A1720)
 }
 
+extension Font {
+    /// Headings only. Body text keeps the phone's own font.
+    static func heading(_ size: CGFloat, _ style: TextStyle) -> Font { .custom("BricolageGrotesque-96ptExtraBold_ExtraBold", size: size, relativeTo: style) }
+}
+
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }

@@ -63,7 +63,7 @@ struct BrowseView: View {
         ScrollView { VStack(alignment: .leading, spacing: 0) {
             table
             VStack(alignment: .leading, spacing: 16) {
-            Text("Home-cooked food from around the corner").font(.largeTitle.weight(.heavy)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            Text("Home-cooked food from around the corner").font(.heading(34, .largeTitle)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.")
             ActionButton(title: "Use my location", problem: $problem) { here = try await Here.find(); nearMe = true }.mainButton()
             Text("Or enter a postcode").foregroundStyle(.secondary)
@@ -113,7 +113,7 @@ struct BrowseView: View {
                 NavigationLink(value: kitchen.id) {
                     VStack(alignment: .leading, spacing: 10) {
                         FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category, corner: 24).frame(height: 170)
-                        Text(kitchen.name).font(.title3.bold())
+                        Text(kitchen.name).font(.heading(20, .title3))
                         Text(kitchen.dishes.prefix(3).map(\.name).joined(separator: ", ")).lineLimit(1).foregroundStyle(.secondary)
                         if let dish = kitchen.dishes.first(where: { $0.bag != nil }), let bag = dish.bag { Text("Ready now: \(dish.name), \(pounds(dish.pricePence)). Collect \(bag.times)").font(.subheadline.weight(.medium)).foregroundStyle(Color.beetroot) }
                         KitchenFacts(kitchen: kitchen, all: false)
@@ -239,7 +239,7 @@ struct KitchenView: View {
                 Section {
                     FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category, corner: 0).frame(height: 240).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                     HStack {
-                        VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.title.weight(.heavy)); Text(kitchen.cuisine).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 4) { Text(kitchen.name).font(.heading(28, .title)); Text(kitchen.cuisine).foregroundStyle(.secondary) }
                         Spacer()
                         if session.signedIn {
                             Button(kitchen.following ? "Remove from favourites" : "Add to favourites and get alerts", systemImage: kitchen.following ? "heart.fill" : "heart") {
@@ -310,7 +310,7 @@ private struct DishRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(dish.name).font(.title3.bold())
+                    Text(dish.name).font(.heading(20, .title3))
                     if let bag = dish.bag {
                         Text("Usually \(pounds(bag.usualPence))").font(.subheadline).foregroundStyle(.secondary)
                         Text("Collect today, \(bag.times). \(bag.left) left").font(.subheadline.weight(.medium)).foregroundStyle(Color.beetroot)

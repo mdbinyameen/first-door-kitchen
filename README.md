@@ -81,6 +81,14 @@ Alerts reach an Android phone through Firebase, even when the app is closed. Wit
 2. Save its `google-services.json` in `android/app/`. Git ignores it. For releases, run `gh variable set GOOGLE_SERVICES_JSON < android/app/google-services.json`.
 3. In Project settings, under Service accounts, make a private key. Set the whole file as `FIREBASE_SERVICE_ACCOUNT` on the server. **This one is secret.**
 
+### Map on Android
+
+The list and map switch appears when the app is built with a Google Maps key. iPhone uses Apple Maps and needs none.
+
+1. In Google Cloud, turn on **Maps SDK for Android** and create an API key.
+2. Limit the key to that one API, and to the app's ID with the SHA-1 of your upload key and of Google Play's signing key. It ships inside the app, so this is what protects it.
+3. Build with `-PnearmadeMapsKey=<key>`. For releases, run `gh secret set NEARMADE_MAPS_KEY`.
+
 ### Private trial
 
 Set `NEARMADE_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `NEARMADE_DEMO`: the server refuses to start with either.
