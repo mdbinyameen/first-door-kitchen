@@ -89,6 +89,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
         form == "documents" -> return DocumentsForm(kitchen, done)
         form == "pantry" -> return PantryScreen(done)
         form == "money" -> return MoneyScreen(done)
+        form == "offers" -> return OffersScreen(done)
         form == "bag" -> return BagForm(kitchen?.dishes.orEmpty().filter { it.bag == null }, done)
         form.startsWith("dish:") -> return DishForm(kitchen?.dishes?.find { it.id == form.removePrefix("dish:") }, done)
     }
@@ -217,7 +218,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
                 Button({ form = "dish:" }) { Text("Add a dish") }
                 if (k.status == "live" && k.dishes.any { it.bag == null }) OutlinedButton({ form = "bag" }) { Text("Sell food today") }
             }
-            Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { OutlinedButton({ form = "pantry" }) { Text("Stock and recipes") }; OutlinedButton({ form = "money" }) { Text("Money") } }
+            FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { OutlinedButton({ form = "pantry" }) { Text("Stock and recipes") }; OutlinedButton({ form = "money" }) { Text("Money") }; OutlinedButton({ form = "offers" }) { Text("Offers and rewards") } }
             if (k.status == "live") {
                 Heading("Last call")
                 Field("Orders close at 6pm today", message) { message = it }
@@ -336,6 +337,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     var minimum by rememberSaveable { mutableStateOf(price(k?.minimumOrderPence ?: 0)) }
     var accepts by rememberSaveable { mutableStateOf(k?.accepts ?: listOf("online")) }
     var inPersonLimit by rememberSaveable { mutableStateOf(price(k?.payInPersonUpToPence ?: 5000)) }
+    var invite by rememberSaveable { mutableStateOf("") }
     Page {
         item {
             TextButton(done) { Text("Back") }
@@ -356,11 +358,13 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             listOf("online" to "Online in the app", "card" to "Card, on your own machine", "cash" to "Cash").forEach { (way, label) -> Toggle(label, way in accepts) { accepts = if (it) accepts + way else accepts - way } }
             if (accepts.any { it != "online" }) Field("Largest cash or card order in pounds", inPersonLimit, keyboard = KeyboardType.Decimal) { inPersonLimit = it }
             Quiet("You owe us the commission on cash and card orders. At £50 owed, buyers can only pay online until it's paid.")
+            if (k == null) { Field("Invite code from another cook, if you have one", invite) { invite = it.uppercase().trim() }; Quiet("They get 10 more orders without commission when you complete your first order.") }
             Act("Save kitchen", enabled = accepts.isNotEmpty()) {
                 Session.run(
                     "save_kitchen", "name" to name, "about" to about, "cuisine" to cuisine, "address" to address, "postcode" to postcode, "openDays" to days,
                     "openFrom" to from, "openTo" to to, "noticeHours" to notice, "offersDelivery" to delivers, "deliveryRadiusKm" to if (delivers) radius else 0,
                     "deliveryFeePence" to if (delivers) pence(fee) else 0, "minimumOrderPence" to pence(minimum), "accepts" to accepts, "payInPersonUpToPence" to pence(inPersonLimit), "photo" to photo?.base64(),
+                    "inviteCode" to invite.ifBlank { null },
                 )
                 done()
             }
@@ -564,7 +568,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     }
 }
 
-private fun Context.shareText(title: String, text: String) {
+internal fun Context.shareText(title: String, text: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     startActivity(Intent.createChooser(send, title))
 }

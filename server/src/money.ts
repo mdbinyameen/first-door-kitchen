@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as z from 'zod/v4'
 import { action, ActionError, atomically, countHelp, hold, insert, londonTime, myKitchen, photo, type Context } from './actions.ts'
+import { foodPence } from './discounts.ts'
 import type { Row } from './db.ts'
 import { costOf, id, name, pantry, some, stockId, unit } from './pantry.ts'
 import { cleanJpeg } from './photo.ts'
@@ -62,15 +63,16 @@ action('get_money', 'kitchen', true, "The seller's sales, costs, commission and 
   { month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2027-01.').optional().describe('Defaults to this month') }, async (input, c) => {
     const k = await myKitchen(c)
     const month = input.month ?? londonTime(c.now()).day.slice(0, 7)
-    const orders = await c.db.all("SELECT items, totalPence, commissionPence FROM orders WHERE kitchenId = ? AND status = 'completed' AND dueDay LIKE ?", k.id, `${month}-%`)
+    const orders = await c.db.all("SELECT items, subtotalPence, discountPence, discountKind, totalPence, commissionPence FROM orders WHERE kitchenId = ? AND status = 'completed' AND dueDay LIKE ?", k.id, `${month}-%`)
     const costs = await c.db.all('SELECT id, day, kind, note, pence FROM costs WHERE kitchenId = ? AND day LIKE ? ORDER BY day DESC, createdAt DESC', k.id, `${month}-%`)
     const { recipes } = await pantry(c, k.id)
     const dishes = new Map<string, { name: string; portions: number; salesPence: number; ingredientsPence: number | null }>()
-    for (const i of orders.flatMap(o => JSON.parse(o.items) as Row[])) {
+    // A discount is shared across the order's dishes by price.
+    for (const i of orders.flatMap(o => (JSON.parse(o.items) as Row[]).map(i => ({ ...i, soldFor: i.pricePence * i.quantity * foodPence(o) / o.subtotalPence }) as Row))) {
       const recipe = recipes.find(r => r.dish.id === i.dishId)
       const cost = recipe?.items.length ? costOf(recipe.items) : null
       const d = dishes.get(i.dishId) ?? { name: i.name, portions: 0, salesPence: 0, ingredientsPence: null }
-      d.portions += i.quantity; d.salesPence += i.pricePence * i.quantity
+      d.portions += i.quantity; d.salesPence += i.soldFor
       d.ingredientsPence = cost === null ? null : Math.round(cost / recipe!.dish.recipePortions * d.portions)
       dishes.set(i.dishId, d)
     }
@@ -79,7 +81,7 @@ action('get_money', 'kitchen', true, "The seller's sales, costs, commission and 
     return {
       month, orderCount: orders.length, salesPence, commissionPence, costsPence, profitPence: salesPence - commissionPence - costsPence,
       byKind: kinds.map(kind => ({ kind, pence: sum(costs.filter(x => x.kind === kind).map(x => x.pence)) })).filter(x => x.pence),
-      dishes: [...dishes.values()].sort((a, b) => b.salesPence - a.salesPence),
+      dishes: [...dishes.values()].map(d => ({ ...d, salesPence: Math.round(d.salesPence) })).sort((a, b) => b.salesPence - a.salesPence),
       costs: costs as { id: string; day: string; kind: typeof kinds[number]; note: string; pence: number }[],
     }
   })

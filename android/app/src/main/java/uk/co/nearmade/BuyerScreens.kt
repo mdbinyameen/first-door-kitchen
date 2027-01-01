@@ -298,6 +298,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Title(k.name); Text(k.cuisine, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(k.about, Modifier.padding(vertical = 12.dp))
             KitchenFacts(k, all = true)
+            k.stampCard?.let { Text(it.progress, Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium) }
             if (sections.isEmpty()) Quiet("No dishes available. Follow this kitchen for updates.")
             Quiet("The seller supplies the ingredients and allergen answers. Cross-contamination is possible.")
             k.hygieneRating?.let { Text("Hygiene rating from the Food Standards Agency: $it", Modifier.padding(top = 14.dp).fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)).padding(14.dp, 10.dp), fontWeight = FontWeight.SemiBold) }
@@ -380,7 +381,19 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var consent by rememberSaveable(id) { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf("") }
     var chosenWay by rememberSaveable { mutableStateOf("online") }
-    val total = basket.subtotalPence + if (delivery) k.deliveryFeePence else 0
+    var code by rememberSaveable(id) { mutableStateOf("") }
+    var usedCode by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var price by remember { mutableStateOf<Price?>(null) }
+    var priceProblem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(basket, delivery, usedCode, token) {
+        // Clearing a refused code runs this again, so its message stays until another code is tried.
+        price = null; if (usedCode != null) priceProblem = null
+        delay(300) // one request for several quick taps
+        try {
+            price = Session.call<Price>("price_order", "kitchenId" to id, "items" to basket.ordered, "fulfilment" to if (delivery) "delivery" else "pickup", "code" to usedCode)
+        } catch (e: ApiException) { priceProblem = e.message; usedCode = null }
+    }
+    val total = price?.totalPence ?: (basket.subtotalPence + if (delivery) k.deliveryFeePence else 0)
     val collect = basket.collect
     val short = if (collect != null) 0 else k.minimumOrderPence - basket.subtotalPence
     val ways = k.accepts.filter { it == "online" || total <= k.payInPersonUpToPence }
@@ -393,7 +406,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             else Act(if (payWith == "online") "Continue to payment" else "Continue", Modifier.heightIn(min = 56.dp), payWith != null && short <= 0 && (collect != null || (!k.paused && (allergy.isBlank() || consent))), amount = pounds(total)) {
                 val at = collect?.until ?: try { LocalDate.parse(day).atTime(LocalTime.parse(time.trim())).atZone(ukTime).toInstant().toString() } catch (e: DateTimeParseException) { throw ApiException("Enter the time like 18:30.") }
                 val order = Session.call<Order>(
-                    "place_order", "kitchenId" to k.id, "items" to basket.counts.map { (dishId, count) -> mapOf("dishId" to dishId, "quantity" to count) },
+                    "place_order", "kitchenId" to k.id, "items" to basket.ordered, "code" to usedCode,
                     "fulfilment" to if (delivery) "delivery" else "pickup", "payWith" to payWith, "dueAt" to at,
                     "deliveryAddress" to address.takeIf { delivery }, "deliveryPostcode" to postcode.takeIf { delivery },
                     "allergyConsent" to consent.takeIf { collect == null && allergy.isNotBlank() },
@@ -450,6 +463,19 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             if (allergy.isNotBlank()) Toggle("I agree to Nearmade storing my allergy note and sharing it with this kitchen for my order.", consent) { consent = it }
             Quiet("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.")
             Field("Note", note, lines = 2) { note = it }
+            }
+            if (collect == null) {
+                Heading("Voucher code")
+                Field("Code, if you have one", code) { code = it.uppercase().trim() }
+                if (usedCode == null) TextButton({ usedCode = code }, enabled = code.length >= 3) { Text("Use code") }
+                else TextButton({ usedCode = null; code = "" }) { Text("Remove code") }
+                (priceProblem ?: price?.codeNote)?.let { Text(it, fontWeight = FontWeight.Medium) }
+            }
+            price?.takeIf { it.discountPence > 0 }?.let {
+                Heading("Price")
+                Line("Food", pounds(it.subtotalPence))
+                if (it.deliveryFeePence > 0) Line("Delivery", pounds(it.deliveryFeePence))
+                Line(it.discountLabel.orEmpty(), pounds(-it.discountPence)); Line("Total", pounds(it.totalPence))
             }
             Heading("Pay")
             Column(Modifier.selectableGroup()) {
@@ -540,6 +566,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     Heading("Items")
     o.items.forEach { Line("${it.quantity} × ${it.name}", pounds(it.quantity * it.pricePence)); Quiet(allergenSummary(it.allergens, it.allergenDetail)) }
     if (o.deliveryFeePence > 0) Line("Delivery", pounds(o.deliveryFeePence))
+    if (o.discountPence > 0) Line(o.discountLabel.orEmpty(), pounds(-o.discountPence))
     Line("Total", pounds(o.totalPence))
     o.allergyNote?.let { Text("Allergies: $it", fontWeight = FontWeight.Bold) }
     o.note?.let { Text("Note: $it") }

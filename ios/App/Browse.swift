@@ -298,6 +298,7 @@ struct KitchenView: View {
                     }
                     Text(kitchen.about)
                     KitchenFacts(kitchen: kitchen, all: true)
+                    if let card = kitchen.stampCard { Label(card.progress, systemImage: "checkmark.seal").fontWeight(.medium) }
                     if let hygiene = kitchen.hygieneRating { Text("Food hygiene rating from the Food Standards Agency: \(hygiene)").fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading).listRowBackground(Color.deepPeach) }
                 }
                 if sections.isEmpty { ContentUnavailableView("No dishes available", systemImage: "fork.knife", description: Text("Check back later or try another kitchen.")) }
@@ -404,6 +405,7 @@ struct KitchenFacts: View {
             }
             if let rating = k.rating.map({ $0.formatted(.number.precision(.fractionLength(1))) }) { fact("star.fill", "\(rating) (\(k.reviewCount))", "Rated \(rating) from \(k.reviewCount) reviews") }
             if !all, let hygiene = k.hygieneRating { fact("fork.knife", "FSA hygiene: \(hygiene)", "Food hygiene rating: \(hygiene)") }
+            ForEach(k.offers ?? [], id: \.self) { fact("tag", all ? "\($0.label) \($0.until)" : $0.label, "Offer: \($0.label) \($0.until)") }
             if let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
             if !k.offersDelivery || all { fact("bag", "Pickup", "Pickup around \(k.area)") }
             if k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free delivery" : "Delivery " + pounds(k.deliveryFeePence)) }
@@ -462,7 +464,13 @@ struct BasketView: View {
     @State private var payment: PaymentLink?
     @State private var problem: String?
 
-    private var total: Int { basket.subtotalPence + (delivery ? basket.kitchen?.deliveryFeePence ?? 0 : 0) }
+    @State private var code = ""
+    @State private var usedCode: String?
+    @State private var price: Price?
+    @State private var priceProblem: String?
+    private struct Priced: Equatable { var counts: [String: Int], delivery: Bool, code: String?, signedIn: Bool }
+
+    private var total: Int { price?.totalPence ?? basket.subtotalPence + (delivery ? basket.kitchen?.deliveryFeePence ?? 0 : 0) }
     private var ways: [String] { basket.kitchen.map { k in k.accepts.filter { $0 == "online" || total <= k.payInPersonUpToPence } } ?? [] }
 
     var body: some View {
@@ -515,6 +523,21 @@ struct BasketView: View {
                     TextField("Note for the cook", text: $note, axis: .vertical)
                 } footer: { Text("The cook must confirm they can meet your allergies before accepting. Home kitchens carry a cross-contamination risk.") }
                 }
+                if collect == nil {
+                    Section {
+                        TextField("Voucher code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().disabled(usedCode != nil)
+                        if usedCode == nil { Button("Use code") { usedCode = code }.disabled(code.trimmingCharacters(in: .whitespaces).count < 3) }
+                        else { Button("Remove code") { usedCode = nil; code = "" } }
+                    } footer: { if let text = priceProblem ?? price?.codeNote { Text(text).foregroundStyle(.primary) } }
+                }
+                if let price, price.discountPence > 0 {
+                    Section("Price") {
+                        LabeledContent("Food", value: pounds(price.subtotalPence))
+                        if price.deliveryFeePence > 0 { LabeledContent("Delivery", value: pounds(price.deliveryFeePence)) }
+                        LabeledContent(price.discountLabel ?? "Discount", value: pounds(-price.discountPence))
+                        LabeledContent("Total", value: pounds(price.totalPence)).font(.headline)
+                    }
+                }
                 Section {
                     if ways.isEmpty { Text("This kitchen can't take this order right now.") }
                     else {
@@ -532,11 +555,22 @@ struct BasketView: View {
             .environment(\.timeZone, TimeZone(identifier: "Europe/London")!)
             .onAppear { due = kitchen.firstSlot(preferredDay: basket.preferredDay) ?? .now }
             .onChange(of: allergy) { allergyConsent = false }
+            .task(id: Priced(counts: basket.counts, delivery: delivery, code: usedCode, signedIn: session.signedIn)) { await findPrice(kitchen) }
             .onChange(of: ways, initial: true) { if !ways.contains(payWith) { payWith = ways.first ?? "online" } }
+    }
+    private func findPrice(_ kitchen: Kitchen) async {
+        // Clearing a refused code runs this again, so its message stays until there is a price to show.
+        price = nil
+        do {
+            try await Task.sleep(for: .milliseconds(300)) // one request for several quick taps
+            var input: [String: Any] = ["kitchenId": kitchen.id, "items": basket.ordered, "fulfilment": delivery ? "delivery" : "pickup"]
+            if let usedCode { input["code"] = usedCode; priceProblem = nil }
+            price = try await session.call("price_order", input)
+        } catch { if !Task.isCancelled { priceProblem = error.localizedDescription; usedCode = nil } }
     }
     private func place(_ kitchen: Kitchen) async throws {
         var input: [String: Any] = [
-            "kitchenId": kitchen.id, "items": basket.counts.map { ["dishId": $0.key, "quantity": $0.value] as [String: Any] },
+            "kitchenId": kitchen.id, "items": basket.ordered,
             "fulfilment": delivery ? "delivery" : "pickup", "payWith": payWith, "dueAt": basket.collect?.until ?? due.ISO8601Format(),
         ]
         if delivery { input["deliveryAddress"] = address; input["deliveryPostcode"] = postcode }
@@ -546,6 +580,7 @@ struct BasketView: View {
             input["allergyConsent"] = true
         }
         if !note.trimmingCharacters(in: .whitespaces).isEmpty { input["note"] = note }
+        if let usedCode { input["code"] = usedCode }
         payment = PaymentLink(try await session.call("place_order", input))
         ordered = true; basket.clear()
     }

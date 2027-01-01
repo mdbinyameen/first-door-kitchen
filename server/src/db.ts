@@ -155,6 +155,16 @@ const schema = `
   CREATE INDEX IF NOT EXISTS devicesByUser ON devices(userId);
   ALTER TABLE notifications ADD COLUMN IF NOT EXISTS pushedAt BIGINT;
   CREATE INDEX IF NOT EXISTS notificationsToPush ON notifications(createdAt) WHERE pushedAt IS NULL;
+  CREATE TABLE IF NOT EXISTS offers (
+    id TEXT PRIMARY KEY, kitchenId TEXT NOT NULL REFERENCES kitchens(id), kind TEXT NOT NULL, percent INTEGER, code TEXT,
+    lastDay TEXT NOT NULL, orderLimit INTEGER NOT NULL, createdAt BIGINT NOT NULL, endedAt BIGINT
+  );
+  CREATE INDEX IF NOT EXISTS offersByKitchen ON offers(kitchenId) WHERE endedAt IS NULL;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS discountPence INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS discountKind TEXT, ADD COLUMN IF NOT EXISTS discountLabel TEXT,
+    ADD COLUMN IF NOT EXISTS offerId TEXT REFERENCES offers(id), ADD COLUMN IF NOT EXISTS voucherCode TEXT, ADD COLUMN IF NOT EXISTS stampsSpent INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX IF NOT EXISTS ordersByOffer ON orders(offerId) WHERE offerId IS NOT NULL;
+  ALTER TABLE kitchens ADD COLUMN IF NOT EXISTS stampsNeeded INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS stampsPercent INTEGER NOT NULL DEFAULT 10, ADD COLUMN IF NOT EXISTS stampsFrom BIGINT,
+    ADD COLUMN IF NOT EXISTS invitedBy TEXT REFERENCES kitchens(id), ADD COLUMN IF NOT EXISTS inviteRewarded INTEGER NOT NULL DEFAULT 0;
 `
 
 function connect(client: pg.Pool | pg.PoolClient, atomically: Db['atomically'], close: Db['close']): Db {

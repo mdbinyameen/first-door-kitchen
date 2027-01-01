@@ -72,6 +72,7 @@ struct SellerView: View {
                         if kitchen.status == "live", kitchen.dishes.contains(where: { $0.bag == nil }) { Button("Sell food today", systemImage: "bag") { sheet = .bag } }
                         NavigationLink { PantryView() } label: { Label("Stock and recipes", systemImage: "carrot") }
                         NavigationLink { MoneyView() } label: { Label("Money", systemImage: "sterlingsign.circle") }
+                        NavigationLink { OffersView() } label: { Label("Offers and rewards", systemImage: "tag") }
                     }
                     if kitchen.testMode == false { GettingPaid(kitchen: kitchen, problem: $problem) }
                     Section("Totals") {
@@ -353,6 +354,7 @@ struct KitchenForm: View {
     @State private var minimum = 0.0
     @State private var accepts: Set<String> = ["online"]
     @State private var inPersonLimit = 50.0
+    @State private var invite = ""
 
     var body: some View {
         FormSheet(title: "Kitchen settings", save: "Save kitchen", ready: !accepts.isEmpty, work: save) {
@@ -383,6 +385,9 @@ struct KitchenForm: View {
                 }
                 if accepts != ["online"] { LabeledContent("Largest cash or card order") { money($inPersonLimit) } }
             } header: { Text("How buyers can pay") } footer: { Text("You owe us the commission on cash and card orders. At £50 owed, buyers can only pay online until it's paid.") }
+            if kitchen == nil {
+                Section { TextField("Invite code from another cook", text: $invite).textInputAutocapitalization(.characters).autocorrectionDisabled() } footer: { Text("Leave it empty if you don't have one. They get 10 more orders without commission when you complete your first order.") }
+            }
         }.onAppear(perform: fill)
     }
     private func money(_ value: Binding<Double>) -> some View { TextField("£", value: value, format: .currency(code: "GBP")).multilineTextAlignment(.trailing).keyboardType(.decimalPad) }
@@ -399,6 +404,7 @@ struct KitchenForm: View {
             "accepts": Array(accepts), "payInPersonUpToPence": pence(inPersonLimit),
         ]
         if let photo { input["photo"] = photo.base64EncodedString() }
+        if kitchen == nil, !invite.trimmingCharacters(in: .whitespaces).isEmpty { input["inviteCode"] = invite }
         try await session.run("save_kitchen", input)
     }
 }

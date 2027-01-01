@@ -159,6 +159,7 @@ private val smaller = Typography().run {
     if (k.paused && k.dishes.any { it.bag == null }) Fact(R.drawable.ic_timer, k.pausedUntilDay?.let { "Advance orders paused until $it" } ?: "Advance orders paused")
     k.rating?.let { Fact(R.drawable.ic_star, "${String.format(Locale.UK, "%.1f", it)} (${k.reviewCount})", "Rated ${String.format(Locale.UK, "%.1f", it)} from ${k.reviewCount} reviews") }
     if (!all) k.hygieneRating?.let { Fact(R.drawable.ic_restaurant, "Hygiene: $it", "Food hygiene rating: $it") }
+    k.offers.forEach { Fact(R.drawable.ic_sell, if (all) "${it.label} ${it.until}" else it.label, "Offer: ${it.label} ${it.until}") }
     k.distanceKm?.let { Fact(R.drawable.ic_location_on, "$it km", "$it km away") }
     if (!k.offersDelivery || all) Fact(R.drawable.ic_shopping_bag, "Pickup", "Pickup around ${k.area}")
     if (k.offersDelivery) Fact(R.drawable.ic_two_wheeler, if (k.deliveryFeePence == 0) "Free delivery" else "Delivery ${pounds(k.deliveryFeePence)}", "Delivery for ${pounds(k.deliveryFeePence)}")

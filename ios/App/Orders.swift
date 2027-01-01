@@ -156,6 +156,7 @@ struct OrderItems: View {
                 }
             }
             if order.deliveryFeePence > 0 { LabeledContent("Delivery", value: pounds(order.deliveryFeePence)) }
+            if let off = order.discountPence, off > 0 { LabeledContent(order.discountLabel ?? "Discount", value: pounds(-off)) }
             LabeledContent("Total", value: pounds(order.totalPence)).font(.headline)
             if let allergy = order.allergyNote { Text("Allergies: \(allergy)").bold() }
             if let note = order.note { Text("Note: \(note)") }
