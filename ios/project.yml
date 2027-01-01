@@ -1,6 +1,6 @@
 name: Nearmade
 options:
-  bundleIdPrefix: uk.co.nearmade
+  bundleIdPrefix: com.nearmade
   deploymentTarget: { iOS: "26.0" }
 settings:
   base:
@@ -16,7 +16,7 @@ targets:
     sources: [App]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: uk.co.nearmade.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.nearmade.app
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:

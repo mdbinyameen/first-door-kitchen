@@ -42,10 +42,11 @@ const photo = (await sharp({ create: { width: 20, height: 20, channels: 3, backg
 const fails = async (action: string, input: unknown, token: string, pattern: RegExp) => { const r = await post(`/api/${action}`, input, token); assert.notEqual(r.status, 200); assert.match(r.body.error, pattern) }
 const event = async (e: PaymentEvent) => assert.equal((await post('/stripe/webhook', e)).status, 200)
 const openPage = (order: any) => fetch(order.paymentUrl, { method: 'POST', redirect: 'manual' })
+let placed = 0
 const place = (payWith = 'online') => {
   // The next Friday at least two days ahead, so every order has notice and its own portions.
   let due = clock.getTime() + 2 * day; while (new Date(due).getUTCDay() !== 5) due += day
-  return ok('place_order', { kitchenId, items: [{ dishId, quantity: 1 }], fulfilment: 'pickup', dueAt: `${new Date(due).toISOString().slice(0, 10)}T14:00:00Z`, payWith }, buyer)
+  return ok('place_order', { kitchenId, items: [{ dishId, quantity: 1 }], fulfilment: 'pickup', dueAt: `${new Date(due).toISOString().slice(0, 10)}T14:00:00Z`, payWith, note: `Order ${++placed}` }, buyer)
 }
 const paid = async (order: any, change = {}) => {
   const { checkoutId } = (await db.get('SELECT checkoutId FROM orders WHERE id = ?', order.id))!

@@ -77,9 +77,16 @@ Gemini on Android uses AppFunctions, which needs acceptance into [Google's previ
 
 Alerts reach an Android phone through Firebase, even when the app is closed. Without these settings, they appear only inside the app.
 
-1. Create a Firebase project and add an Android app with the package name `uk.co.nearmade.app`. Leave Analytics off.
+1. Create a Firebase project and add an Android app with the package name `com.nearmade.app`. Leave Analytics off.
 2. Save its `google-services.json` in `android/app/`. Git ignores it. For releases, run `gh variable set GOOGLE_SERVICES_JSON < android/app/google-services.json`.
 3. In Project settings, under Service accounts, make a private key. Set the whole file as `FIREBASE_SERVICE_ACCOUNT` on the server. **This one is secret.**
+
+### Email
+
+With an email service, new accounts confirm their address before their first order or kitchen, and "Forgot password?" works in both apps. Without it, neither happens, and staff make password links with `reset-link.ts`. A private trial skips the confirmation.
+
+1. Create a [Resend](https://resend.com) account, add your domain with its Ireland region, and add the DNS records it shows.
+2. Set `EMAIL_API_KEY` and `EMAIL_FROM`, such as `Nearmade <hello@your-domain>`, on the server. **The key is secret.**
 
 ### Map on Android
 
@@ -134,7 +141,7 @@ Until Play is connected, step 4 attaches a debug APK to the release and skips Pl
 
 ### Connect Google Play once
 
-1. Create a Play Console app with the package name `uk.co.nearmade.app`.
+1. Create a Play Console app with the package name `com.nearmade.app`.
 2. Make an upload key and keep a backup outside this repository:
    `keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000`
 3. In Google Cloud, enable the Google Play Android Developer API and create a service account with a JSON key. In Play Console, invite that account and allow it to manage releases for this app.
@@ -161,7 +168,7 @@ gh variable set NEARMADE_API_URL --body https://your-server
 - Android alerts need the Firebase settings in [Order alerts](#order-alerts). iPhone alerts are not built: they need an Apple developer account.
 - Nobody reads uploaded certificates unless a kitchen needs staff, and the public list does not prove that the seller is the business they name. A dishonest seller could type another business's name. Look at `get_kitchen_document` now and then.
 - Nobody checks food photos before they appear. Buyers can report a kitchen.
-- Email addresses are not verified. Password reset links are made by staff, because the server cannot send email yet.
+- Email checks and "Forgot password?" need the [Email](#email) settings. They have been tested against a stand-in, not a real email service yet.
 - Reports to HMRC, terms, a privacy policy and platform liability need professional advice.
 
 ## Copyright

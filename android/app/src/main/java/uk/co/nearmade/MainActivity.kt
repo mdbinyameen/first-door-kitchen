@@ -55,8 +55,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -198,6 +200,7 @@ class MainActivity : ComponentActivity() {
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var sentTo by rememberSaveable { mutableStateOf<String?>(null) }
     Page {
         item {
             Title(title)
@@ -207,6 +210,10 @@ class MainActivity : ComponentActivity() {
             if (isNew) Quiet("Use at least 10 characters.")
             Act(if (isNew) "Create account" else "Sign in", enabled = email.isNotBlank() && password.isNotEmpty() && (!isNew || name.isNotBlank())) {
                 Session.signIn(email, password, name.takeIf { isNew })
+            }
+            if (!isNew) {
+                Act("Forgot password?", Modifier.padding(top = 8.dp), enabled = email.isNotBlank(), quiet = true) { Session.forgotPassword(email); sentTo = email.trim() }
+                sentTo?.let { Text("If $it has an account, we sent a link to choose a new password. Check your spam folder too.", Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
             }
             TextButton({ isNew = !isNew }) { Text(if (isNew) "I already have an account" else "Create an account") }
         }

@@ -127,6 +127,18 @@ test("the seller's home address stays private until the order is accepted", asyn
   await fails('review_order', { orderId: placed.id, rating: 1 }, buyer, /already/)
 })
 
+test('a double tap or a retry returns the same unpaid order', async () => {
+  const all = order({ items: [{ dishId, quantity: 4 }], note: 'Tap tap' })
+  const taps = await Promise.all([ok('place_order', all, buyer), ok('place_order', all, buyer)])
+  assert.equal(taps[0].id, taps[1].id)
+  await fails('place_order', order({ items: [{ dishId, quantity: 1 }], note: 'Another' }), buyer, /Only 0/)
+  await ok('save_dish', { ...dish, dishId, pricePence: 900, portionsPerDay: 10 }, seller)
+  const dearer = await ok('place_order', all, buyer)
+  assert.notEqual(dearer.id, taps[0].id, 'a new price makes a new order')
+  await ok('save_dish', { ...dish, dishId }, seller)
+  for (const { id } of [taps[0], dearer]) await ok('cancel_order', { orderId: id }, buyer)
+})
+
 test('notice, opening hours, distance and portions are enforced', async () => {
   await fails('place_order', order({ dueAt: '2027-01-05T09:00:00Z' }), buyer, /notice/)
   await fails('place_order', order({ dueAt: '2027-01-06T18:00:00Z' }), buyer, /not open/)
@@ -356,7 +368,7 @@ test('kitchens get 2 or 6 hours to answer, never at night, and never more than h
 })
 
 test('an unanswered order is cancelled and refunded once, and an answered one is left alone', async () => {
-  const [missed, answered] = [await ok('place_order', order(), buyer), await ok('place_order', order(), buyer)]
+  const [missed, answered] = [await ok('place_order', order(), buyer), await ok('place_order', order({ note: 'Second' }), buyer)]
   await pay(missed); await pay(answered)
   await ok('respond_to_order', { orderId: answered.id, accept: true }, seller)
   const { answerBy } = await ok('get_order', { orderId: missed.id }, buyer)
@@ -449,12 +461,12 @@ test('repeated wrong passwords are slowed down', async () => {
 test('requests on two servers at once cannot oversell, double-answer or skip limits', async () => {
   const urls = [base, `http://127.0.0.1:${(second.address() as AddressInfo).port}`]
   const together = (count: number, path: string, body: unknown, token?: string) => Promise.all(Array.from({ length: count }, async (_, i) => {
-    const r = await fetch(urls[i % 2] + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) })
+    const r = await fetch(urls[i % 2] + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) }, body: JSON.stringify(typeof body === 'function' ? body(i) : body) })
     return { status: r.status, body: await r.json() as any }
   }))
   const won = (results: { status: number }[]) => results.filter(r => r.status === 200).length
   const rare = await ok('save_dish', { ...dish, name: 'Rare dish', portionsPerDay: 3 }, seller)
-  const orders = await together(20, '/api/place_order', order({ items: [{ dishId: rare.id, quantity: 1 }] }), buyer)
+  const orders = await together(20, '/api/place_order', (i: number) => order({ items: [{ dishId: rare.id, quantity: 1 }], note: `Order ${i}` }), buyer)
   assert.equal(won(orders), 3)
   assert.ok(orders.filter(r => r.status !== 200).every(r => /Only 0/.test(r.body.error)))
 
