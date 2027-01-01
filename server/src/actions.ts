@@ -376,11 +376,18 @@ action('place_order', 'order', false,
       const items = [...wanted].map(([dishId, quantity]) => {
         const d = menu.find(d => d.id === dishId)
         if (!d) throw new ActionError('A dish is no longer on the menu.')
-        const left = d.portionsPerDay - reserved.filter(r => r.dishId === dishId).reduce((sum, r) => sum + r.quantity, 0)
-        if (quantity > left) throw new ActionError(collect ? `Only ${Math.max(0, left)} × ${d.name} left.` : `Only ${Math.max(0, left)} portions of ${d.name} left for that day.`)
         // Copied, so later menu edits never change what this buyer was shown.
         return { dishId, name: d.name, quantity, pricePence: d.pricePence, ingredients: d.ingredients, allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, diets: JSON.parse(d.diets), ...(collect && { collectFrom: new Date(collect.from).toISOString() }) }
       })
+      // A double tap, or a retry after a lost connection, gets the order it already made. A changed price or allergen makes a new one.
+      const again = await c.db.get(`SELECT id FROM orders WHERE buyerId = ? AND kitchenId = ? AND status = 'awaiting_payment' AND payBy > ? AND items = ? AND dueAt = ? AND fulfilment = ? AND payWith = ?
+        AND deliveryAddress IS NOT DISTINCT FROM ? AND note IS NOT DISTINCT FROM ? AND allergyNote IS NOT DISTINCT FROM ?`,
+      c.user.id, k.id, c.now().getTime(), JSON.stringify(items), due.toISOString(), input.fulfilment, input.payWith, address, input.note ?? null, input.allergyNote ?? null)
+      if (again) return orderView(c, await buyerOrder(c, again.id), 'buyer')
+      for (const { dishId, name, quantity } of items) {
+        const left = menu.find(d => d.id === dishId)!.portionsPerDay - reserved.filter(r => r.dishId === dishId).reduce((sum, r) => sum + r.quantity, 0)
+        if (quantity > left) throw new ActionError(collect ? `Only ${Math.max(0, left)} × ${name} left.` : `Only ${Math.max(0, left)} portions of ${name} left for that day.`)
+      }
       const subtotalPence = items.reduce((sum, i) => sum + i.pricePence * i.quantity, 0)
       if (!collect && subtotalPence < k.minimumOrderPence) throw new ActionError(`Minimum order is ${pounds(k.minimumOrderPence)}.`)
       const deliveryFeePence = address ? k.deliveryFeePence : 0
