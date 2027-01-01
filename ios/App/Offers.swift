@@ -47,7 +47,7 @@ struct OffersView: View {
                     Section {
                         LabeledContent("Your code") { Text(code).monospaced().textSelection(.enabled) }
                         ShareLink(item: "Sell your home cooking on Nearmade. Use my invite code \(code) when you set up your kitchen.") { Label("Share my invite", systemImage: "square.and.arrow.up") }
-                    } header: { Text("Invite another cook") } footer: { Text("When a cook you invite goes live, you get 10 more orders without commission.") }
+                    } header: { Text("Invite another cook") } footer: { Text("When a cook you invite completes their first order, you get 10 more orders without commission.") }
                 }
             }
         }.onPeach()

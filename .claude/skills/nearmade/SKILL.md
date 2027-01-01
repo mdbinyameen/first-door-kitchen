@@ -44,7 +44,7 @@ Android (`android/app/src/main/java/uk/co/nearmade`) and iPhone (`ios/App`) use 
 - Sellers have 2 hours to answer a same-day order. They have 6 hours for a later day or for 20 or more portions. `answerTime` handles nights and short notice. Unanswered orders are cancelled and refunded.
 - "Busy" pauses advance orders until UK midnight or the chosen return day.
 - Sellers pay for their own offers, codes and stamp rewards. Each order gets one discount, the one that saves the buyer most. Ready-now food gets none. `bestDiscount` decides, and the apps ask `price_order`, so never work out a discount in an app.
-- A seller who invites another gets 10 more commission-free orders when the new kitchen first goes live.
+- A seller who invites another gets 10 more commission-free orders when the new kitchen completes its first order.
 - Surprise bags are for collection today, and show every allergen they could contain.
 - A home address stays private until the seller accepts the order. A PIN finishes the order.
 - An assistant can prepare an order. Only a person can pay, on the payment page.

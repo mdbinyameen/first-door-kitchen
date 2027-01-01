@@ -386,7 +386,7 @@ struct KitchenForm: View {
                 if accepts != ["online"] { LabeledContent("Largest cash or card order") { money($inPersonLimit) } }
             } header: { Text("How buyers can pay") } footer: { Text("You owe us the commission on cash and card orders. At £50 owed, buyers can only pay online until it's paid.") }
             if kitchen == nil {
-                Section { TextField("Invite code from another cook", text: $invite).textInputAutocapitalization(.characters).autocorrectionDisabled() } footer: { Text("Leave it empty if you don't have one. They get 10 more orders without commission when your kitchen goes live.") }
+                Section { TextField("Invite code from another cook", text: $invite).textInputAutocapitalization(.characters).autocorrectionDisabled() } footer: { Text("Leave it empty if you don't have one. They get 10 more orders without commission when you complete your first order.") }
             }
         }.onAppear(perform: fill)
     }

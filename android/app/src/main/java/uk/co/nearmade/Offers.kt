@@ -69,7 +69,7 @@ private fun dayAndMonth(iso: String) = LocalDate.parse(iso).format(DateTimeForma
             StampSettings(k.stampCard) { kitchen = Session.call("get_my_kitchen") }
             k.inviteCode?.let { code ->
                 Heading("Invite another cook")
-                Text("Your code is $code. When a cook you invite goes live, you get 10 more orders without commission.")
+                Text("Your code is $code. When a cook you invite completes their first order, you get 10 more orders without commission.")
                 TextButton({ context.shareText("Invite a cook", "Sell your home cooking on Nearmade. Use my invite code $code when you set up your kitchen.") }) { Text("Share my invite") }
             }
         }

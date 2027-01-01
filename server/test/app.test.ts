@@ -680,7 +680,7 @@ test('one discount per order: the best of offers, a voucher and a full stamp car
   assert.equal(money.dishes[0].salesPence, money.salesPence) // pickups only, so dishes add up to what buyers paid
 })
 
-test('a seller who invites another gets 10 more free orders once, when the new kitchen goes live', async () => {
+test('a seller who invites another gets 10 more free orders once, when the new kitchen completes its first order', async () => {
   await db.run("UPDATE kitchens SET status = 'live' WHERE id = ?", kitchenId)
   const code = (await ok('get_my_kitchen', {}, seller)).inviteCode
   const left = async () => (await ok('get_my_kitchen', {}, seller)).freeOrdersLeft as number
@@ -688,8 +688,17 @@ test('a seller who invites another gets 10 more free orders once, when the new k
   await fails('save_kitchen', { ...kitchen, inviteCode: 'NOTACODE' }, joiner, /not found/)
   const { id } = await ok('save_kitchen', { ...kitchen, name: 'Invited Kitchen', inviteCode: code.toLowerCase() }, joiner)
   await fails('save_kitchen', { ...kitchen, inviteCode: code }, joiner, /first create/)
+  await db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01' WHERE id = ?", id)
+  const cake = (await ok('save_dish', dish, joiner)).id
+  const sell = async (who: string) => {
+    const o = await ok('place_order', { kitchenId: id, items: [{ dishId: cake, quantity: 1 }], fulfilment: 'pickup', dueAt: '2027-02-05T18:00:00Z' }, who)
+    await pay(o); await ok('respond_to_order', { orderId: o.id, accept: true }, joiner)
+    for (const status of ['cooking', 'ready']) await ok('update_order_status', { orderId: o.id, status }, joiner)
+    await ok('update_order_status', { orderId: o.id, status: 'completed', pin: (await ok('get_order', { orderId: o.id }, who)).pin }, joiner)
+  }
+  // Neither seller can earn it by ordering the food themselves.
+  await sell(joiner); await sell(seller)
   assert.equal(await left(), before)
-  await db.run("UPDATE kitchens SET status = 'pending', registrationRef = 'r', documentsExpire = '2027-12-01' WHERE id = ?", id)
-  for (const decision of ['approve', 'suspend', 'approve']) await ok('review_kitchen', { kitchenId: id, decision, message: 'Done' }, staff)
+  await sell(buyer); await sell(buyer)
   assert.equal(await left(), before + 10)
 })

@@ -634,7 +634,7 @@ action('save_kitchen', 'kitchen', false,
     deliveryFeePence: z.int().min(0).max(5000).default(0), minimumOrderPence: z.int().min(0).max(100000).default(0),
     accepts: z.array(payWith).min(1).default(['online']).describe('How buyers can pay. Commission on card and cash orders is owed to Nearmade.'),
     payInPersonUpToPence: z.int().min(0).max(100000).default(5000).describe('Larger orders must be paid online, so a no-show costs less'),
-    inviteCode: z.string().trim().toUpperCase().max(20).optional().describe('Only when creating a kitchen: the code of the seller who invited them. That seller gets 10 more orders without commission when this kitchen goes live.'),
+    inviteCode: z.string().trim().toUpperCase().max(20).optional().describe('Only when creating a kitchen: the code of the seller who invited them. That seller gets 10 more orders without commission when this kitchen completes its first order.'),
   },
   async ({ photo, inviteCode: invite, ...input }, c) => {
     if (input.openFrom >= input.openTo) throw new ActionError('openTo must be later than openFrom.')
@@ -656,7 +656,6 @@ action('save_kitchen', 'kitchen', false,
         : existing.name !== row.name && !existing.registeredName ? { ...all, foodRating: null, checkAt: c.now().getTime() } : all)
       if (c.trial && existing?.status !== 'suspended') await c.db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01', checkAt = NULL WHERE ownerId = ?", c.user.id)
       const saved = await myKitchen(c)
-      if (saved.status === 'live') await rewardInviter(c, saved.id)
       return { result: { id: saved.id as string, status: saved.status as string }, replaced: existing?.photoId }
     }))
   })
@@ -838,6 +837,7 @@ async function complete(c: Context, k: Row, order: Row) {
   if (!commissionPence) await update(c.db, 'kitchens', k.id, { freeOrdersLeft: Math.max(0, k.freeOrdersLeft - 1) })
   // Stripe already sent us online commission, so only money the seller took in person is owed.
   else if (order.payWith !== 'online') await owe(c, k, order.id, 'commission', commissionPence)
+  await rewardInviter(c, k.id, order.buyerId)
   await notify(c, order.buyerId, 'Order update', 'Enjoy your meal. You can leave a review.', { orderId: order.id })
 }
 /** The ledger is the record. kitchens.owedPence is its running total. The caller holds the kitchen. */
@@ -944,7 +944,6 @@ action('review_kitchen', 'admin', false, 'Staff: approve a pending kitchen, send
     await insert(c.db, 'staffAudit', { staffId: c.user.id, kitchenId: k.id, event: input.decision, createdAt: c.now().getTime() })
     const status = { approve: 'live', return: 'draft', suspend: 'suspended' }[input.decision]
     await update(c.db, 'kitchens', k.id, { status, checkNotes: '[]', ...(status === 'live' && { reportHold: 0, acceptedRating: k.foodRating, foodId: k.foodRating && k.foodId, checkAt: c.now().getTime() + 7 * day }) })
-    if (status === 'live') await rewardInviter(c, k.id)
     await notify(c, k.ownerId, { live: 'Your kitchen is live', draft: 'Documents need changes', suspended: 'Kitchen suspended' }[status]!, input.message, { kitchenId: k.id })
     return { status }
   }))

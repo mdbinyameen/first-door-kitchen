@@ -71,10 +71,10 @@ export async function inviterFor(c: Context, code: string) {
   if (found.length !== 1) throw new ActionError('That invite code was not found. Check it, or leave it empty.')
   return found[0].id as string
 }
-/** Call when a kitchen goes live. The reward is given once, however often the kitchen is paused and reopened. */
-export async function rewardInviter(c: Context, kitchenId: string) {
-  const joined = await c.db.get('UPDATE kitchens SET inviteRewarded = 1 WHERE id = ? AND invitedBy IS NOT NULL AND inviteRewarded = 0 RETURNING name, invitedBy', kitchenId)
+/** Call when a kitchen completes an order. The first one rewards the seller who invited them, once. An order placed by either seller does not count. */
+export async function rewardInviter(c: Context, kitchenId: string, buyerId: string) {
+  const joined = await c.db.get('UPDATE kitchens SET inviteRewarded = 1 WHERE id = ? AND invitedBy IS NOT NULL AND inviteRewarded = 0 AND NOT EXISTS (SELECT 1 FROM kitchens own WHERE own.ownerId = ? AND own.id IN (kitchens.id, kitchens.invitedBy)) RETURNING name, invitedBy', kitchenId, buyerId)
   if (!joined) return
   const inviter = (await c.db.get('UPDATE kitchens SET freeOrdersLeft = freeOrdersLeft + ? WHERE id = ? RETURNING ownerId', inviteReward, joined.invitedBy))!
-  await notify(c, inviter.ownerId, `${joined.name} is live`, `Thank you for inviting them. Your next ${inviteReward} orders are free of commission, on top of any you had left.`, { kitchenId: joined.invitedBy })
+  await notify(c, inviter.ownerId, `${joined.name} finished a first order`, `Thank you for inviting them. Your next ${inviteReward} orders are free of commission, on top of any you had left.`, { kitchenId: joined.invitedBy })
 }

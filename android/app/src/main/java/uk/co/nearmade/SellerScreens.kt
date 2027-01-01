@@ -358,7 +358,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             listOf("online" to "Online in the app", "card" to "Card, on your own machine", "cash" to "Cash").forEach { (way, label) -> Toggle(label, way in accepts) { accepts = if (it) accepts + way else accepts - way } }
             if (accepts.any { it != "online" }) Field("Largest cash or card order in pounds", inPersonLimit, keyboard = KeyboardType.Decimal) { inPersonLimit = it }
             Quiet("You owe us the commission on cash and card orders. At £50 owed, buyers can only pay online until it's paid.")
-            if (k == null) { Field("Invite code from another cook, if you have one", invite) { invite = it.uppercase().trim() }; Quiet("They get 10 more orders without commission when your kitchen goes live.") }
+            if (k == null) { Field("Invite code from another cook, if you have one", invite) { invite = it.uppercase().trim() }; Quiet("They get 10 more orders without commission when you complete your first order.") }
             Act("Save kitchen", enabled = accepts.isNotEmpty()) {
                 Session.run(
                     "save_kitchen", "name" to name, "about" to about, "cuisine" to cuisine, "address" to address, "postcode" to postcode, "openDays" to days,
