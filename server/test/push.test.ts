@@ -7,7 +7,8 @@ import { notify, type Context } from '../src/actions.ts'
 import { createApp } from '../src/app.ts'
 import { resetLink, resetPassword } from '../src/auth.ts'
 import { openDb } from '../src/db.ts'
-import { firebasePush, sendAlerts } from '../src/push.ts'
+import { applePush } from '../src/apns.ts'
+import { configuredPush, firebasePush, routePush, sendAlerts } from '../src/push.ts'
 
 const admin = await openDb(), name = `nearmade_push_${randomBytes(6).toString('hex')}`
 await admin.run(`CREATE DATABASE ${name}`)
@@ -94,4 +95,57 @@ test('Firebase gets a signed request, one sign-in serves many alerts, and its an
   status = 503; await assert.rejects(push('phone', alert), /503/)
   assert.equal(signIns, 1)
   assert.throws(() => firebasePush('{}'), /whole key file/)
+})
+
+test('APNs uses a signed provider token, keeps order details private and handles Apple responses', async () => {
+  assert.equal(configuredPush({}), undefined)
+  assert.throws(() => configuredPush({ APNS_KEY_ID: 'key' }), /together/)
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  let response: { status: number; reason?: string } = { status: 200 }, token = '', requests = 0
+  const apple = applePush('team', 'key', privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), true, async (origin, headers, body) => {
+    requests++
+    assert.equal(origin, 'https://api.sandbox.push.apple.com')
+    assert.equal(headers[':path'], '/3/device/00aa')
+    assert.equal(headers['apns-topic'], 'com.nearmade.app')
+    assert.equal(headers['apns-push-type'], 'alert')
+    assert.match(headers.authorization, /^bearer /)
+    if (token) assert.equal(headers.authorization, token)
+    token = headers.authorization
+    const [head, claim, signature] = token.slice(7).split('.')
+    assert.deepEqual(JSON.parse(Buffer.from(head, 'base64url').toString()), { alg: 'ES256', kid: 'key' })
+    assert.equal(JSON.parse(Buffer.from(claim, 'base64url').toString()).iss, 'team')
+    assert.ok(verify('sha256', Buffer.from(`${head}.${claim}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')))
+    assert.ok(JSON.parse(body).aps.alert.body)
+    assert.doesNotMatch(body, /private/)
+    return response
+  })
+  const alert = { title: 'private', body: 'private' }
+  assert.equal(await apple('apns:invalid', alert), 'gone')
+  assert.equal(requests, 0)
+  assert.equal(await apple('apns:00aa', alert), 'sent')
+  response = { status: 410 }
+  assert.equal(await apple('apns:00aa', alert), 'gone')
+  response = { status: 400, reason: 'BadDeviceToken' }
+  assert.equal(await apple('apns:00aa', alert), 'gone')
+  response = { status: 503 }
+  await assert.rejects(apple('apns:00aa', alert), /503/)
+})
+
+test('alerts wait for the correct provider without blocking other phones', async () => {
+  const ios = await join('ios'), android = await join('android')
+  await post('/auth/device', { device: 'apns:00aa' }, ios.token)
+  await post('/auth/device', { device: 'firebase' }, android.token)
+  await tell(ios.id, 'For Apple')
+  await tell(android.id, 'For Google')
+  const c = server.context()
+  answer = () => 'sent'
+  assert.deepEqual((await send({ ...c, push: routePush(c.push, undefined) })).sent, ['firebase: For Google'])
+  assert.deepEqual((await send({ ...c, push: routePush(undefined, c.push) })).sent, ['apns:00aa: For Apple'])
+  await post('/auth/device', { device: 'firebase' }, ios.token)
+  await tell(ios.id, 'Both')
+  const routes: string[] = []
+  const push = routePush(async d => { routes.push('google ' + d); return 'gone' }, async () => { throw new Error('APNs down') })
+  assert.equal((await send({ ...c, push })).done, false)
+  assert.deepEqual(routes, ['google firebase'])
+  assert.deepEqual((await send({ ...c, push: routePush(undefined, c.push) })).sent, ['apns:00aa: Both'])
 })

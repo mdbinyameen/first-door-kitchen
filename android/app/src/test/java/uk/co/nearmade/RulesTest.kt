@@ -55,4 +55,59 @@ class RulesTest {
     }
 
     @Test fun locationIsRoundedBeforeItLeavesThePhone() = assertEquals(51.58 to -0.02, rounded(51.58431, -0.02162))
+    @Test fun readyFoodAndDeliveryAreMutuallyExclusive() {
+        val ready = SearchMode.Any.toggle(SearchMode.Ready)
+        assertEquals(SearchMode.Delivery, ready.toggle(SearchMode.Delivery))
+        assertEquals(ready, SearchMode.Delivery.toggle(SearchMode.Ready))
+        assertEquals(SearchMode.Any, ready.toggle(SearchMode.Ready))
+    }
+
+    @Test fun copiedDishRequiresFreshAllergenAnswersAndNewId() {
+        val dish = Dish("original", "Cake", "Chocolate", 300, "Flour", mapOf("gluten" to "contains"), "Wheat", 2, true, photoUrl = "/old")
+        val draft = dish.duplicateDraft()
+        assertEquals("", draft.id)
+        assertEquals("", draft.name)
+        assertTrue(draft.allergens.isEmpty())
+        assertEquals("", draft.allergenDetail)
+        assertNull(draft.photoUrl)
+        assertEquals("Flour", draft.ingredients)
+        assertEquals(300, draft.pricePence)
+    }
+
+    @Test fun buyerDaySurvivesMenuRefreshAndRespectsSummerTimeAndNotice() {
+        val dish = Dish("a", "Cake", "", 300, "", emptyMap(), "", 2, true)
+        val kitchen = Kitchen("k", "", "", "", "", openDays = listOf(6), openFrom = "11:00", openTo = "20:00", noticeHours = 24,
+            offersDelivery = false, deliveryRadiusKm = 0.0, deliveryFeePence = 0, minimumOrderPence = 0, reviewCount = 0, following = false, dishes = listOf(dish))
+        val basket = Basket(kitchen, mapOf("a" to 1), "2027-07-17").updated(kitchen)!!
+        val now = ZonedDateTime.parse("2027-07-02T21:00:00Z")
+        assertEquals("2027-07-17T10:00:00Z", kitchen.slotFor(basket.preferredDay, now)!!.toInstant().toString())
+        assertEquals(kitchen.firstSlot(now), kitchen.slotFor("2027-07-03", now))
+        assertEquals(kitchen.firstSlot(now), kitchen.slotFor("2027-07-18", now))
+    }
+
+    @Test fun sellerUrgencyAndPrepUseKitchenDatesAndConfirmedFood() {
+        val item = OrderItem("a", "Cake", 2, 300, emptyMap(), "")
+        val order = Order("o", "k", "", "accepted", "paid", fulfilment = "pickup", dueAt = "2027-07-01T23:30:00Z",
+            items = listOf(item), deliveryFeePence = 0, totalPence = 600, reviewed = false)
+        assertEquals("2027-07-02", order.dueDay.toString())
+        val placed = order.copy(status = "placed", answerBy = "2027-07-01T22:00:00Z")
+        val urgent = placed.copy(answerBy = "2027-07-01T21:00:00Z")
+        val orders = listOf(order, placed, urgent, order.copy(status = "cooking"), order.copy(status = "ready"), order.copy(status = "completed"))
+        assertEquals(listOf(urgent, placed), orders.byUrgency().take(2))
+        assertEquals(listOf("Cake" to 4), orders.prepTotals())
+    }
+
+    @Test fun weeklyScheduleAndPackingLabelKeepBuyerDataPrivate() {
+        val item = OrderItem("a", "Cake", 2, 300, mapOf("gluten" to "contains"), "Wheat")
+        val order = Order("o", "k", "Kitchen", "accepted", "paid", fulfilment = "pickup", dueAt = "2027-07-01T23:30:00Z",
+            items = listOf(item), deliveryFeePence = 0, totalPence = 600, reviewed = false,
+            buyerName = "Private name", allergyNote = "Private health note", note = "Private message", deliveryAddress = "Private address")
+        val week = listOf(order, order.copy(status = "completed"), order.copy(dueAt = "2027-07-08T09:00:00Z")).weekAhead(java.time.LocalDate.parse("2027-07-01"))
+        assertEquals(listOf(0, 1, 0, 0, 0, 0, 0), week.map { it.second.size })
+        val label = order.packingLabel()
+        assertTrue(label.contains("2 × Cake"))
+        assertTrue(label.contains("Contains gluten."))
+        assertTrue(label.contains("Wheat"))
+        assertTrue(!label.contains("Private"))
+    }
 }

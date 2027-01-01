@@ -173,9 +173,12 @@ async function withPhoto<T>(photo: string | undefined, save: (photoId?: string) 
     return result
   } finally { if (unused) await removePhoto(unused).catch(error => console.error(`Photo ${unused} was not removed:`, error)) }
 }
+const visibleDish = (c: Context) => `d.active = 1 AND (d.availableFromDay IS NULL OR d.availableFromDay <= '${londonTime(c.now()).day}')`
 const dishView = (c: Context) => (d: Row) => ({
   id: d.id, name: d.name, ...photoUrls(c, d.photoId), category: d.category as Category, diets: JSON.parse(d.diets) as string[], description: d.description, pricePence: d.pricePence, ingredients: d.ingredients,
-  allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, portionsPerDay: d.portionsPerDay, active: !!d.active,
+  allergens: JSON.parse(d.allergens), allergenDetail: d.allergenDetail, portionsPerDay: d.portionsPerDay, active: !!d.active && (!d.availableFromDay || d.availableFromDay <= londonTime(c.now()).day),
+  availableFromDay: d.availableFromDay > londonTime(c.now()).day ? d.availableFromDay : null,
+  soldOutToday: d.availableFromDay === new Date(Date.parse(londonTime(c.now()).day) + day).toISOString().slice(0, 10),
   // Set only on food that is ready to collect today.
   bag: d.bagUntil ? { from: new Date(d.bagFrom).toISOString(), until: new Date(d.bagUntil).toISOString(), usualPence: d.usualPence as number, left: Math.max(0, d.portionsPerDay - (d.sold ?? 0)) } : null,
 })
@@ -198,6 +201,7 @@ function kitchenView(c: Context, k: Row, from?: { lat: number; lng: number }) {
     id: k.id, name: k.name, ...photoUrls(c, k.photoId), about: k.about, cuisine: k.cuisine,
     area: k.postcode.split(' ')[0], approximateLocation: area,
     distanceKm: from ? Math.round(distanceKm(from, area) * 10) / 10 : null,
+    pausedUntilDay: k.pausedUntil > c.now().getTime() ? londonTime(new Date(k.pausedUntil)).day : null,
     openDays: JSON.parse(k.openDays), openFrom: k.openFrom, openTo: k.openTo, noticeHours: k.noticeHours,
     offersDelivery: !!k.offersDelivery, deliveryRadiusKm: k.deliveryRadiusKm,
     deliveryFeePence: k.deliveryFeePence, minimumOrderPence: k.minimumOrderPence,
@@ -265,6 +269,7 @@ publicAction('search_kitchens',
     category: category.optional().describe(Object.entries(categories).map(([key, label]) => `${key} = ${label}`).join(', ')),
     diets: z.array(z.enum(diets)).default([]).describe('Only dishes the seller labels with all of these'),
     radiusKm: z.number().positive().max(50).default(8),
+    day: z.iso.date().optional().describe('UK date, today to 90 days ahead. Check final availability at checkout.'),
     deliveryOnly: z.boolean().default(false),
     favourites: z.boolean().default(false).describe('Only kitchens the signed-in user follows. Use a larger radiusKm to find them all.'),
     readyNow: z.boolean().default(false).describe('Only food that can be collected today without ordering ahead, such as surprise bags'),
@@ -272,6 +277,12 @@ publicAction('search_kitchens',
     offset: z.int().min(0).max(1000).default(0).describe(`Results come ${pageSize} at a time. Send nextOffset from the last answer to get more.`),
   },
   async (input, c) => {
+    const today = londonTime(c.now()).day
+    if (input.readyNow && input.deliveryOnly) throw new ActionError('Ready now is for pickup only. Turn off delivery to see it.')
+    if (input.day && (input.day < today || input.day > londonTime(new Date(c.now().getTime() + 90 * day)).day)) {
+      throw new ActionError('Choose today or a date within 90 days.')
+    }
+    if (input.readyNow && input.day && input.day !== today) return { kitchens: [], nextOffset: null, allergenWarning: 'Ready now is for pickup today.' }
     const from = input.postcode ? await c.findPostcode(input.postcode)
       : input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : undefined
     if (!from) throw new ActionError('Give a postcode, or both lat and lng.')
@@ -282,14 +293,21 @@ publicAction('search_kitchens',
     const north = input.radiusKm / 110 + 0.01, east = north / Math.cos(Math.min(85, Math.abs(from.lat)) * Math.PI / 180)
     const near = `SELECT q.*, 12742 * asin(sqrt(least(1, sin(radians(q.aLat - q.fromLat) / 2) ^ 2
       + cos(radians(q.fromLat)) * cos(radians(q.aLat)) * sin(radians(q.aLng - q.fromLng) / 2) ^ 2))) distance
-      FROM (SELECT id, name, cuisine, offersDelivery, deliveryRadiusKm, floor(lat * 100 + 0.5) / 100 aLat, floor(lng * 100 + 0.5) / 100 aLng, ?::float8 fromLat, ?::float8 fromLng
+      FROM (SELECT id, name, cuisine, offersDelivery, deliveryRadiusKm, openDays, openTo, openFrom, noticeHours, pausedUntil, floor(lat * 100 + 0.5) / 100 aLat, floor(lng * 100 + 0.5) / 100 aLng, ?::float8 fromLat, ?::float8 fromLng
         FROM kitchens WHERE status = 'live' AND documentsExpire >= ? AND point(lng, lat) <@ box(point(?, ?), point(?, ?))) q`
     const nearValues = [from.lat, from.lng, londonTime(c.now()).day, from.lng - east, from.lat - north, from.lng + east, from.lat + north]
     const bags = bagSql(c)
-    const matches = `d.active = 1 AND ${input.readyNow ? bags.ready : `(d.bagUntil IS NULL OR ${bags.ready})`} AND (?::text IS NULL OR d.category = ?) AND d.diets::jsonb @> ?::jsonb AND d.allergens::jsonb @> ?::jsonb
+    // For a chosen day, only include ordinary dishes if an opening slot remains after notice.
+    const regular = input.day ? `(d.bagUntil IS NULL AND n.pausedUntil <= ? AND n.openDays::jsonb @> ?::jsonb
+      AND ((?::date + n.openTo::time) AT TIME ZONE 'Europe/London') >= to_timestamp(?::float8 / 1000) + n.noticeHours * interval '1 hour'
+      AND ((?::date + n.openFrom::time) AT TIME ZONE 'Europe/London') <= to_timestamp(?::float8 / 1000) + interval '2160 hours')` : 'd.bagUntil IS NULL'
+    const includeBags = !input.deliveryOnly && (!input.day || input.day === today)
+    const availability = input.readyNow ? bags.ready : includeBags ? `(${regular} OR ${bags.ready})` : regular
+    const matches = `${visibleDish(c)} AND ${availability} AND (?::text IS NULL OR d.category = ?) AND d.diets::jsonb @> ?::jsonb AND d.allergens::jsonb @> ?::jsonb
       AND NOT EXISTS (SELECT 1 FROM unnest(?::text[]) word
         WHERE strpos(lower(concat_ws(' ', n.name, n.cuisine, d.name, d.description, ?::jsonb ->> d.category, d.diets)), word) = 0)`
     const matchValues = [
+      ...(input.day && !input.readyNow ? [c.now().getTime(), JSON.stringify([new Date(input.day).getUTCDay()]), input.day, c.now().getTime(), input.day, c.now().getTime()] : []),
       input.category ?? null, input.category ?? null, JSON.stringify(input.diets),
       JSON.stringify(Object.fromEntries(input.avoidAllergens.map(a => [a, 'does_not_contain']))),
       input.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [], JSON.stringify(categories),
@@ -321,7 +339,7 @@ publicAction('get_kitchen', 'Get one kitchen with its full menu, allergens, open
     const k = await liveKitchen(c, input.kitchenId)
     return {
       ...kitchenView(c, k),
-      dishes: (await c.db.all(`SELECT d.*, ${bagSql(c).sold} sold FROM dishes d WHERE d.kitchenId = ? AND d.active = 1 AND ${bagSql(c).open} ORDER BY d.bagUntil IS NULL, d.seq`, k.id)).map(dishView(c)),
+      dishes: (await c.db.all(`SELECT d.*, ${bagSql(c).sold} sold FROM dishes d WHERE d.kitchenId = ? AND ${visibleDish(c)} AND ${bagSql(c).open} ORDER BY d.bagUntil IS NULL, d.seq`, k.id)).map(dishView(c)),
       reviews: await c.db.all('SELECT rating, comment FROM reviews WHERE kitchenId = ? ORDER BY seq DESC LIMIT 20', k.id),
     }
   })
@@ -335,6 +353,7 @@ action('place_order', 'order', false,
     payWith: payWith.default('online').describe('One of the kitchen\'s "accepts". Card and cash are paid to the seller at handover.'),
     dueAt: z.iso.datetime({ offset: true }).describe('Pickup or delivery time, ISO 8601 with offset'),
     deliveryAddress: text(300).optional(), deliveryPostcode: z.string().max(10).optional(),
+    allergyConsent: z.boolean().optional().describe('Only true with explicit buyer consent to store and share this allergy note with the kitchen.'),
     allergyNote: text(500).optional().describe("The buyer's own allergies. The seller must confirm these to accept."),
     note: text(500).optional(),
   },
@@ -347,6 +366,7 @@ action('place_order', 'order', false,
       if (input.fulfilment !== 'pickup') throw new ActionError('Food that is ready now is for pickup only.')
       if (input.allergyNote) throw new ActionError("This food is already made, so the cook can't change it for an allergy. Check its allergens, and don't order it if you are unsure.")
     }
+    if (input.allergyNote && !input.allergyConsent) throw new ActionError('Please confirm we may store your allergy note and share it with this kitchen.')
     const collect = bags.length ? { from: Math.max(...bags.map(b => b.bagFrom)), until: Math.min(...bags.map(b => b.bagUntil)) } : null
     if (collect && collect.until <= Math.max(c.now().getTime(), collect.from)) throw new ActionError('That food can no longer be collected.')
     const due = collect ? new Date(collect.until) : new Date(input.dueAt)
@@ -369,14 +389,14 @@ action('place_order', 'order', false,
     return atomically(c, async c => {
       // One order at a time for each kitchen, so the last portion cannot be sold twice.
       const k = await liveKitchen(c, input.kitchenId, hold)
-      if (!collect && k.pausedUntil > c.now().getTime()) throw new ActionError(`${k.name} is busy and takes no more new orders today. Try again tomorrow.`)
+      if (!collect && k.pausedUntil > c.now().getTime()) throw new ActionError(`${k.name} is busy. Try again on ${londonTime(new Date(k.pausedUntil)).day}.`)
       const wanted = new Map<string, number>()
       for (const item of input.items) wanted.set(item.dishId, (wanted.get(item.dishId) ?? 0) + item.quantity)
       const reserved = (await c.db.all(
         `SELECT items FROM orders WHERE kitchenId = ? AND dueDay = ? AND status NOT IN ('rejected', 'cancelled')
          AND (status != 'awaiting_payment' OR payBy > ?)`, k.id, local.day, c.now().getTime(),
       )).flatMap(o => JSON.parse(o.items) as Row[])
-      const menu = await c.db.all(`SELECT d.* FROM dishes d WHERE d.id = ANY(?) AND d.kitchenId = ? AND d.active = 1 AND ${bagSql(c).open}`, [...wanted.keys()], k.id)
+      const menu = await c.db.all(`SELECT d.* FROM dishes d WHERE d.id = ANY(?) AND d.kitchenId = ? AND ${visibleDish(c)} AND ${bagSql(c).open}`, [...wanted.keys()], k.id)
       const items = [...wanted].map(([dishId, quantity]) => {
         const d = menu.find(d => d.id === dishId)
         if (!d) throw new ActionError('A dish is no longer on the menu.')
@@ -403,7 +423,7 @@ action('place_order', 'order', false,
       const order = {
         id: randomUUID(), buyerId: c.user.id, kitchenId: k.id, status: 'awaiting_payment', payment: 'unpaid',
         payToken: randomBytes(32).toString('base64url'), fulfilment: input.fulfilment, dueAt: due.toISOString(), dueDay: local.day,
-        deliveryAddress: address, note: input.note ?? null, allergyNote: input.allergyNote ?? null, items: JSON.stringify(items),
+        allergyConsentAt: input.allergyNote ? c.now().getTime() : null, deliveryAddress: address, note: input.note ?? null, allergyNote: input.allergyNote ?? null, items: JSON.stringify(items),
         subtotalPence, deliveryFeePence, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(), payBy: Math.min(c.now().getTime() + 30 * 60_000, collect?.until ?? Infinity),
       }
       await insert(c.db, 'orders', order)
@@ -629,11 +649,16 @@ action('save_kitchen', 'kitchen', false,
     }))
   })
 
-action('pause_orders', 'kitchen', false, 'Stop new orders until midnight when the kitchen is busy, or start them again. Orders already placed are not affected.', { paused: z.boolean() }, async (input, c) => {
-  const [h, m] = londonTime(c.now()).time.split(':').map(Number)
-  await update(c.db, 'kitchens', (await myKitchen(c)).id, { pausedUntil: input.paused ? c.now().getTime() + (24 - h) * hour - m * 60_000 : 0 })
-  return { paused: input.paused }
-})
+action('pause_orders', 'kitchen', false, 'Pause new advance orders until UK midnight or the first day back. Existing orders and ready-now bags are unchanged.',
+  { paused: z.boolean(), untilDay: z.iso.date().optional() }, async (input, c) => {
+    const today = Date.parse(londonTime(c.now()).day)
+    const back = input.untilDay ? Date.parse(input.untilDay) : today + day
+    if (input.paused && (back <= today || back > today + 365 * day)) throw new ActionError('Choose a return date in the next 365 days.')
+    // At 00:00 UTC London is either at midnight or one hour ahead, including on clock-change days.
+    const midnight = back - Number(londonTime(new Date(back)).time.slice(0, 2)) * hour
+    await update(c.db, 'kitchens', (await myKitchen(c)).id, { pausedUntil: input.paused ? midnight : 0 })
+    return { paused: input.paused }
+  })
 
 /** Each use of AI help costs money, so one account cannot run up the bill. */
 export const countHelp = (c: Signed) => atomically(c, async c => {
@@ -735,16 +760,30 @@ action('offer_bag', 'kitchen', false,
     return dishView(c)((await c.db.get('SELECT * FROM dishes WHERE id = ?', bagId))!)
   }))
 
-action('set_dish_active', 'kitchen', false, 'Show or hide a dish on the menu.', { dishId: id, active: z.boolean() }, async (input, c) => {
-  const changed = await c.db.run('UPDATE dishes SET active = ? WHERE id = ? AND kitchenId = ?', Number(input.active), input.dishId, (await myKitchen(c)).id)
-  if (!changed) throw new ActionError('Dish not found.', 404)
-  return { active: input.active }
-})
+action('set_dish_active', 'kitchen', false, 'Show or hide a dish. Hide until tomorrow with todayOnly or schedule a day to show it again.',
+  { dishId: id, active: z.boolean(), todayOnly: z.boolean().optional(), availableFromDay: z.iso.date().optional() }, async (input, c) => {
+    const today = Date.parse(londonTime(c.now()).day)
+    const resume = input.todayOnly ? new Date(today + day).toISOString().slice(0, 10) : input.availableFromDay
+    if (resume && (input.active || Date.parse(resume) <= today || Date.parse(resume) > today + 365 * day)) {
+      throw new ActionError('Choose a day in the next 365 days to show this dish again.')
+    }
+    const changed = await c.db.run('UPDATE dishes SET active = ?, availableFromDay = ? WHERE id = ? AND kitchenId = ?',
+      Number(input.active || !!resume), resume ?? null, input.dishId, (await myKitchen(c)).id)
+    if (!changed) throw new ActionError('Dish not found.', 404)
+    return { active: input.active }
+  })
 
-action('list_kitchen_orders', 'kitchen', true, "List paid orders for the seller's kitchen, soonest first, including allergy notes.",
-  { includeFinished: z.boolean().default(false) }, async (input, c) => ({
+action('get_kitchen_order', 'kitchen', true, 'Open one confirmed kitchen order, including past orders.',
+  { orderId: id }, async (input, c) => {
+    const order = await kitchenOrder(c, input.orderId)
+    if (order.status === 'cancelled' && order.payment === 'unpaid') throw new ActionError('Order not found.', 404)
+    return orderView(c, order, 'seller')
+  })
+
+action('list_kitchen_orders', 'kitchen', true, "List paid orders for the seller's kitchen, soonest first or latest due first with history. Pages of 200.",
+  { includeFinished: z.boolean().default(false), offset: z.int().min(0).default(0) }, async (input, c) => ({
     orders: (await c.db.all(`${orderRows} WHERE o.kitchenId = ? AND o.status != 'awaiting_payment' AND NOT (o.status = 'cancelled' AND o.payment = 'unpaid')
-      ${input.includeFinished ? '' : "AND o.status NOT IN ('completed', 'rejected', 'cancelled')"} ORDER BY o.dueAt LIMIT 200`, (await myKitchen(c)).id))
+      ${input.includeFinished ? '' : "AND o.status NOT IN ('completed', 'rejected', 'cancelled')"} ORDER BY o.dueAt ${input.includeFinished ? 'DESC' : 'ASC'}, o.id LIMIT 200 OFFSET ?`, (await myKitchen(c)).id, input.offset))
       .map(o => orderView(c, o, 'seller')),
   }))
 
@@ -857,7 +896,7 @@ action('send_last_call', 'kitchen', false, 'Alert followers that ordering closes
     return { sentTo }
   }))
 
-action('list_kitchens_for_review', 'admin', true, 'Staff: list kitchens the automatic checks could not clear and why, live kitchens whose public listing changed, buyer reports, and kitchens where many recent orders were never completed, which can mean sales are being hidden.', {}, async (_, c) => ({
+action('list_kitchens_for_review', 'admin', true, 'Staff: list pending kitchens and their review notes, live kitchens whose public listing changed, buyer reports, and kitchens where many recent orders were never completed, which can mean sales are being hidden.', {}, async (_, c) => ({
   kitchens: await c.db.all("SELECT id, name, address, postcode, registeredName, registrationRef, hygieneCertificateRef, insuranceRef, documentsExpire, foodId, foodRating, checkNotes FROM kitchens WHERE status = 'pending' ORDER BY name"),
   // Still open, but the public list no longer matches.
   changed: await c.db.all("SELECT id, name, postcode, registeredName, checkNotes FROM kitchens WHERE status = 'live' AND checkNotes != '[]' ORDER BY name"),
@@ -889,8 +928,33 @@ action('review_kitchen', 'admin', false, 'Staff: approve a pending kitchen, send
     if (input.decision === 'approve' && (k.status === 'draft' || (k.status === 'live' && k.checkNotes === '[]') || !k.registrationRef)) {
       throw new ActionError('Only a kitchen with submitted documents can be approved.')
     }
+    if (input.decision === 'approve' && k.documentsExpire < londonTime(c.now()).day) throw new ActionError('Ask the seller to renew expired documents first.')
+    await insert(c.db, 'staffAudit', { staffId: c.user.id, kitchenId: k.id, event: input.decision, createdAt: c.now().getTime() })
     const status = { approve: 'live', return: 'draft', suspend: 'suspended' }[input.decision]
     await update(c.db, 'kitchens', k.id, { status, checkNotes: '[]', ...(status === 'live' && { reportHold: 0, acceptedRating: k.foodRating, foodId: k.foodRating && k.foodId, checkAt: c.now().getTime() + 7 * day }) })
     await notify(c, k.ownerId, { live: 'Your kitchen is live', draft: 'Documents need changes', suspended: 'Kitchen suspended' }[status]!, input.message, { kitchenId: k.id })
     return { status }
+  }))
+
+// Use a kitchen-wide window so surprise bags and substitutions are covered too.
+action('recall_food', 'admin', false, 'Staff only. Pause sales and warn buyers with orders due in an inclusive UK date range. Use one unique incident reference per notice.',
+  { kitchenId: id, incident: text(80), fromDay: z.iso.date(), throughDay: z.iso.date(), instructions: text(500), confirm: z.literal(true) },
+  (input, c) => atomically(c, async c => {
+    if (input.fromDay > input.throughDay) throw new ActionError('Check the date range.')
+    const k = await c.db.get(`SELECT * FROM kitchens WHERE id = ? ${hold}`, input.kitchenId)
+    if (!k) throw new ActionError('Kitchen not found.', 404)
+    const now = c.now().getTime()
+    const inserted = await c.db.run(`INSERT INTO recalls (kitchenId, incident, fromDay, throughDay, instructions, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, k.id, input.incident, input.fromDay, input.throughDay, input.instructions, now)
+    if (!inserted) throw new ActionError('This recall reference has already been used.', 409)
+    const title = `Food recall · ${k.name}`
+    const message = `Do not eat food from ${input.fromDay} to ${input.throughDay}. ${input.instructions}`
+    await update(c.db, 'kitchens', k.id, { status: 'suspended', reportHold: 1, checkNotes: JSON.stringify([message]) })
+    await insert(c.db, 'staffAudit', { staffId: c.user.id, kitchenId: k.id, event: 'recall ' + input.incident, createdAt: now })
+    await notify(c, k.ownerId, title, 'Stop fulfilment and contact support. ' + message, { kitchenId: k.id })
+    const buyers = await c.db.run(`INSERT INTO notifications (id, userId, title, body, kitchenId, createdAt)
+      SELECT gen_random_uuid()::text, affected.buyerId, ?, ?, ?, ? FROM
+      (SELECT DISTINCT buyerId FROM orders WHERE kitchenId = ? AND dueDay BETWEEN ? AND ? AND payment <> 'unpaid') affected`,
+      title, message, k.id, now, k.id, input.fromDay, input.throughDay)
+    return { buyers, status: 'suspended' }
   }))

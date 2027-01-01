@@ -3,5 +3,5 @@
     "target": "ES2024", "module": "NodeNext", "strict": true, "noEmit": true,
     "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "skipLibCheck": true, "types": ["node"]
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "pilot-load.ts"]
 }

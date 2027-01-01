@@ -1,9 +1,28 @@
 import { sign } from 'node:crypto'
+import { applePush } from './apns.ts'
 import type { Context } from './actions.ts'
 
 export type Alert = { title: string; body: string }
 /** 'gone' means the app was removed or signed out there. 'refused' means trying again would not help. */
-export type Push = (device: string, alert: Alert) => Promise<'sent' | 'gone' | 'refused'>
+export type Push = ((device: string, alert: Alert) => Promise<'sent' | 'gone' | 'refused' | 'unavailable'>) & { only?: 'apple' | 'firebase' }
+
+export function configuredPush(env: NodeJS.ProcessEnv) {
+  const { FIREBASE_SERVICE_ACCOUNT, APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY, APNS_SANDBOX } = env
+  const firebase = FIREBASE_SERVICE_ACCOUNT ? firebasePush(FIREBASE_SERVICE_ACCOUNT) : undefined
+  const apple = APNS_TEAM_ID || APNS_KEY_ID || APNS_PRIVATE_KEY
+    ? applePush(APNS_TEAM_ID ?? '', APNS_KEY_ID ?? '', APNS_PRIVATE_KEY ?? '', APNS_SANDBOX === '1') : undefined
+  return routePush(firebase, apple)
+}
+
+export function routePush(firebase?: Push, apple?: Push): Push | undefined {
+  if (!apple && !firebase) return
+  const push: Push = async (device, alert) => {
+    const provider = device.startsWith('apns:') ? apple : firebase
+    return provider ? provider(device, alert) : 'unavailable'
+  }
+  if (!apple || !firebase) push.only = apple ? 'apple' : 'firebase'
+  return push
+}
 
 /** Sends through Firebase, using the key file of a service account. */
 export function firebasePush(keyFile: string, request: typeof fetch = fetch): Push {
@@ -38,18 +57,20 @@ export function firebasePush(keyFile: string, request: typeof fetch = fetch): Pu
 export async function sendAlerts(c: Context) {
   if (!c.push) return true
   const now = c.now().getTime(), push = c.push
-  const claimed = await c.db.all(`UPDATE notifications SET pushedAt = ? WHERE id IN (SELECT id FROM notifications WHERE pushedAt IS NULL ORDER BY createdAt LIMIT 100 FOR UPDATE SKIP LOCKED)
-    RETURNING id, userId, title, body, createdAt`, now)
+  // Leave recent alerts for the other provider unclaimed, without blocking this provider's queue.
+  const eligible = push.only ? `AND (createdAt < ? OR EXISTS (SELECT 1 FROM devices d WHERE d.userId = notifications.userId AND d.token ${push.only === 'apple' ? '' : 'NOT'} LIKE 'apns:%'))` : ''
+  const claimed = await c.db.all(`UPDATE notifications SET pushedAt = ? WHERE id IN (SELECT id FROM notifications WHERE pushedAt IS NULL ${eligible} ORDER BY createdAt LIMIT 100 FOR UPDATE SKIP LOCKED)
+    RETURNING id, userId, title, body, createdAt`, now, ...(push.only ? [now - 3600_000] : []))
   const done = await Promise.all(claimed.map(async n => {
     if (n.createdAt < now - 3600_000) return true // Too old to be worth a buzz. It stays in the app.
     const devices = await c.db.all('SELECT token FROM devices WHERE userId = ?', n.userId)
     const results = await Promise.all(devices.map(async ({ token }) => {
       const result = await push(token, { title: n.title, body: n.body }).catch(error => { console.error('An alert was not sent:', error) })
-      if (result === 'gone') await c.db.run('DELETE FROM devices WHERE token = ?', token)
-      return !!result
+      if (result === 'gone') await c.db.run('DELETE FROM devices WHERE token = ? AND userId = ?', token, n.userId)
+      return result
     }))
     // Only when no phone got it, so a second phone never buzzes twice.
-    if (!results.length || results.some(Boolean)) return true
+    if (results.includes('sent') || results.every(r => r === 'gone' || r === 'refused')) return true
     await c.db.run('UPDATE notifications SET pushedAt = NULL WHERE id = ?', n.id)
     return false
   }))

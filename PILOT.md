@@ -1,0 +1,40 @@
+# Nearmade pilot checklist
+
+Use synthetic information in a private trial. Keep the test and live databases, stores and payment accounts separate. Record who signed off each check and the evidence in a private operations register. Never put customer data, document images, secrets or incident details in GitHub.
+
+## Server rollout
+
+1. Back up the database and photos. Restore to an empty, isolated destination and compare both. The repository test uses disposable stores and cannot certify the live backup. Secure the restore key separately.
+2. Install the locked dependencies with `npm ci`. Deploy the additive database changes with the API first. Coordinate both app updates because older versions cannot give consent for an allergy note. Enrol staff before switching to production. Keep a previous compatible image available. Rolling back to a version without authenticator checks would remove that protection.
+3. Set `NODE_ENV=production`, HTTPS `NEARMADE_BASE_URL`, Stripe, email, storage and database settings from the README. Demo data is refused. Use TLS to the database, encryption at rest, private backups and restricted operator access. Verify these controls on the host.
+4. Generate a unique 32-byte random secret per environment, encoded in base64, as `MFA_KEY`. Share it between instances via the secret manager. Keep a protected recovery copy outside database backups. Replacing it without re-encrypting enrolled secrets locks people out. Local authenticator setup also needs this key. Only tests use ephemeral keys.
+5. Staff sign in on a phone, enrol an authenticator, then sign in again for staff permissions. CLI users supply a fresh code using `NEARMADE_OTP` for that sign-in only. Do not put codes into shell history. Password reset preserves two-step verification. Establish an identity-checked lost-device recovery procedure before enabling enrolment for customers.
+6. Set `NEARMADE_OPERATOR` to the legal operator and contact address and `NEARMADE_SUPPORT_EMAIL` to a monitored inbox. Review and revise `server/src/public.ts` for the real processing and contracts before setting `NEARMADE_POLICY_VERSION`. Setting the version only changes the displayed version. It cannot establish compliance.
+7. Set `PRIVATE_ORDER_DAYS` to the approved number of days (1–3650). At startup and daily, closed and expired unpaid orders lose address, notes, consent timestamp and courier fields after both creation and due dates have passed that threshold. This is irreversible. Check legal holds and choose the schedule before enabling it. Financial rows survive. Define separate expiry for backups, complaints, free text, bills, reviews, access records and vendors.
+8. Configure anonymous throttling at the trusted ingress for authentication, public search, photos and assistants. Only set `NEARMADE_DIRECT_HTTP=1` when the server directly sees individual clients. Shared proxies otherwise share one allowance. Signed-in API and MCP traffic also has a per-process account budget. Route slow-request, error, failed-refund and alert logs to the monitoring system. Never log tokens, complete URLs, credentials or allergy notes. Test alert delivery to on-call staff.
+9. Verify the App Store privacy disclosures, Play Data Safety answers and public deletion link. Check signup, cancellation, deletion, sign-out everywhere and lost-device recovery with disposable accounts. Schedule an independent security review before opening to the public.
+
+## Kitchen approval and recalls
+
+- Confirm the applicant controls the registered business independently. Compare the local authority record, trading address, identity and payout setup. Review both original documents, issuer, scope and expiry. Check the seller's allergen and packing process. Record evidence privately. Use `list_kitchens_for_review`, `get_kitchen_document` and `review_kitchen`. Access and decisions write staff ID, event, kitchen and time to `staffAudit`.
+- For illness, a possible allergen error or a recall, assign a responsible lead immediately. Pause the listing. Preserve evidence, identify affected orders including bags and substitutions, and contact the competent authority for guidance. Agree the exact buyer instructions, date range and escalation plan.
+- Staff can run `recall_food` with kitchenId, a unique incident reference, inclusive UK fromDay and throughDay, instructions and confirm set to true. This suspends the kitchen and posts one notice per buyer with a non-unpaid order in the window, plus one seller notice. A repeated reference is rejected. No payment is automatically refunded. Review pending orders, stop fulfilment, address refunds, contact buyers directly and record acknowledgments. In-app notices cannot prove receipt. Resolve the hold only after documented clearance.
+- Check [food registration and distance selling](https://www.gov.uk/guidance/starting-a-food-business) and [FSA alerts](https://www.food.gov.uk/news-alerts/alerts). Provide allergen information before purchase and again at handover. Check the saved order details against food actually packed. Keep buyer notes off public labels.
+
+## Privacy, tax and complaints
+
+- Document controller and processor roles, international transfers, legal bases, special-category conditions, marketing preferences, the ICO fee assessment and a data protection impact assessment. Review [ICO privacy information](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/the-right-to-be-informed/when-should-we-provide-privacy-information) and [special category data](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/lawful-basis/a-guide-to-lawful-basis/special-category-data/). Record how consent can be withdrawn, including during an open order.
+- For requests through the deletion page, verify identity without collecting passwords or codes. Search relevant systems, handle open orders and lawful exceptions, clear processor copies and confirm the outcome. Test backup restoration without resurrecting deleted information.
+- On a suspected breach, contain it, preserve restricted evidence, record the discovery time, assess affected people and likely harm, and immediately escalate to the privacy lead for notification decisions using [ICO guidance](https://ico.org.uk/for-organisations/report-a-breach/personal-data-breach/).
+- Confirm [platform reporting status](https://www.gov.uk/guidance/check-if-you-need-to-register-as-a-digital-platform-operator), seller due diligence, VAT and invoices with an adviser. Resolve insurance, seller disclosure, complaint deadlines and refund terms. Log complaints privately, assign a named owner, acknowledge, investigate, communicate the outcome and offer escalation.
+
+## Acceptance tests in a separate environment
+
+- Use Stripe test accounts for onboarding, card setup, successful and declined payments, duplicate callbacks, payment after expiry, refund retries, disputes, commissions and reconciliation with the seller balance. Verify both webhook scopes. A controlled live payment requires authorisation.
+- Verify signup, confirmation and password reset with a controlled inbox. Test foreground and background alerts on signed iOS and Android devices, including after switching account and signing out.
+- Run checkout with pickup, delivery, today-only bags and optional allergy notes. Verify date changes across UK clock changes, out-of-stock edits, late acceptance, accessibility with large text, and order 201 on both phones.
+- Measure representative search and checkout traffic in staging with synthetic accounts and an isolated database. Record p95 latency, backlog and failed orders during a busy window. Passing unit tests alone does not establish capacity.
+
+### Local search smoke test
+
+With the local Compose services running, run `cd server && node pilot-load.ts`. It creates and drops a disposable database with 100,000 account rows, only three demo kitchens, and runs 500 searches through 20 local clients. This measures a small catalogue on the current machine. It does not simulate 100,000 simultaneous buyers, a large menu corpus or live payment traffic.

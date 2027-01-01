@@ -94,6 +94,76 @@ test('a kitchen is hidden until staff approve its documents', async () => {
   assert.equal((await ok('search_kitchens', { postcode: 'M1 1AE' })).kitchens.length, 0)
 })
 
+test('public menu and notices use public information only', async () => {
+  const page = await (await fetch(base + '/k/' + kitchenId)).text()
+  assert.match(page, /Green curry/)
+  assert.match(page, /Contains fish/)
+  assert.doesNotMatch(page, /Secret Road|7JN|seller@example|51\.5843/)
+  for (const path of ['/privacy', '/terms', '/delete-account']) assert.equal((await fetch(base + path)).status, 200)
+})
+
+test('day search checks opening hours and holiday return at London midnight', async () => {
+  const search = async (day: string) => (await ok('search_kitchens', { postcode: 'E17 7JN', day })).kitchens.length
+  assert.equal(await search('2027-01-08'), 1)
+  assert.equal(await search('2027-01-07'), 0)
+  await fails('search_kitchens', { postcode: 'E17 7JN', readyNow: true, deliveryOnly: true }, undefined, /pickup/)
+  const saved = clock
+  try {
+    await ok('pause_orders', { paused: true, untilDay: '2027-04-02' }, seller)
+    assert.equal(await search('2027-01-08'), 0)
+    clock = new Date('2027-04-01T22:59:59Z')
+    assert.equal((await ok('get_kitchen', { kitchenId })).pausedUntilDay, '2027-04-02')
+    clock = new Date('2027-04-01T23:00:00Z')
+    assert.equal((await ok('get_kitchen', { kitchenId })).paused, false)
+  } finally { clock = saved; await ok('pause_orders', { paused: false }, seller) }
+})
+
+test('sold out today hides a dish from browsing and checkout, then restores it', async () => {
+  const saved = clock
+  try {
+    await ok('set_dish_active', { dishId, active: false, todayOnly: true }, seller)
+    assert.equal((await ok('get_kitchen', { kitchenId })).dishes.length, 0)
+    await fails('place_order', order(), buyer, /no longer/)
+    clock = new Date('2027-01-05T00:00:00Z')
+    assert.equal((await ok('get_kitchen', { kitchenId })).dishes.length, 1)
+  } finally { clock = saved; await ok('set_dish_active', { dishId, active: true }, seller) }
+})
+
+test('seller can open any of 201 historical orders and cleanup preserves totals', async () => {
+  const { sweepPrivateData } = await import('../src/retention.ts')
+  try {
+    await db.run(`INSERT INTO orders (id, buyerId, kitchenId, status, payment, payToken, fulfilment, dueAt, dueDay, items,
+      subtotalPence, deliveryFeePence, totalPence, createdAt, allergyNote) SELECT 'past-'||n, users.id, ?, 'completed',
+      'paid', 'past-'||n, 'pickup', '2025-01-01T12:00:00Z', '2025-01-01', '[{}]', 100, 0, 100, 1, 'example'
+      FROM users CROSS JOIN generate_series(1,201) n WHERE email = 'buyer@example.com'`, kitchenId)
+    const history = async (offset: number) => (await ok('list_kitchen_orders', { includeFinished: true, offset }, seller)).orders
+    assert.equal((await history(0)).length, 200)
+    const [last] = await history(200)
+    assert.equal((await ok('get_kitchen_order', { orderId: last.id }, seller)).allergyNote, 'example')
+    await sweepPrivateData(db, Date.now(), 30)
+    const cleared = await ok('get_kitchen_order', { orderId: last.id }, seller)
+    assert.equal(cleared.allergyNote, null)
+    assert.equal(cleared.totalPence, 100)
+  } finally { await db.run("DELETE FROM orders WHERE id LIKE 'past-%'") }
+})
+
+test('authenticator enrolment requires password and a code, blocks code reuse and supports session revocation', async () => {
+  const { TOTP } = await import('otpauth')
+  const token = await account('secure')
+  const credentials = { email: 'secure@example.com', password: 'long-enough-1' }
+  const setup = await post('/auth/setup-mfa', credentials, token)
+  assert.equal(setup.status, 200)
+  const totp = new TOTP({ secret: setup.body.secret })
+  const otp = totp.generate({ timestamp: Date.now() - 30000 })
+  assert.equal((await post('/auth/enable-mfa', { otp }, token)).status, 200)
+  assert.equal((await post('/auth/sign-in', credentials)).status, 401)
+  assert.equal((await post('/auth/sign-in', { ...credentials, otp })).status, 401)
+  const next = await post('/auth/sign-in', { ...credentials, otp: totp.generate() })
+  assert.equal(next.status, 200)
+  await ok('revoke_sessions', {}, next.body.token)
+  for (const old of [token, next.body.token]) assert.equal((await post('/api/get_updates', {}, old)).status, 401)
+})
+
 test("a phone's rounded location finds the same kitchens as a postcode", async () => {
   const near = (await ok('search_kitchens', { lat: 51.58, lng: -0.02 })).kitchens
   assert.deepEqual([near.length, near[0].distanceKm], [1, 0])
@@ -153,7 +223,8 @@ test('notice, opening hours, distance and portions are enforced', async () => {
 })
 
 test('unpaid orders never reach the kitchen, and an allergy note must be confirmed', async () => {
-  const placed = await ok('place_order', order({ allergyNote: 'Severe peanut allergy' }), buyer)
+  await fails('place_order', order({ allergyNote: 'Severe peanut allergy' }), buyer, /confirm we may store/)
+  const placed = await ok('place_order', order({ allergyNote: 'Severe peanut allergy', allergyConsent: true }), buyer)
   const page = await (await fetch(placed.paymentUrl)).text()
   assert.match(page, /Contains fish\./)
   assert.doesNotMatch(page, /none of the 14/)
@@ -161,6 +232,8 @@ test('unpaid orders never reach the kitchen, and an allergy note must be confirm
   await fails('respond_to_order', { orderId: placed.id, accept: true }, seller, /not found/)
   assert.equal((await pay(placed)).status, 200)
   assert.equal((await pay(placed)).status, 200)
+  assert.equal((await ok('get_kitchen_order', { orderId: placed.id }, seller)).id, placed.id)
+  await fails('get_kitchen_order', { orderId: placed.id }, buyer, /not found/)
   const [seen] = (await ok('list_kitchen_orders', {}, seller)).orders
   assert.equal(seen.allergyNote, 'Severe peanut allergy')
   assert.equal(seen.paymentUrl, null)
@@ -506,4 +579,24 @@ test('search returns the nearest kitchens first, a page at a time, without repea
   assert.deepEqual([pages, seen.length, new Set(seen.map(k => k.id)).size], [3, 45, 45])
   assert.deepEqual(seen.map(k => k.distanceKm), seen.map(k => k.distanceKm).sort((a, b) => a - b))
   assert.equal((await ok('search_kitchens', { lat: 53.4, lng: -2.2, radiusKm: 1 })).kitchens.every((k: any) => k.distanceKm <= 1), true)
+})
+
+test('staff recall pauses the listing and notifies affected buyers once', async () => {
+  const input = { kitchenId, incident: 'test-recall', fromDay: '2027-01-01', throughDay: '2027-01-31', instructions: 'Contact the kitchen.', confirm: true }
+  await fails('recall_food', input, seller, /does not allow/)
+  const result = await ok('recall_food', input, staff)
+  assert.ok(result.buyers > 0)
+  await fails('recall_food', input, staff, /already/)
+  await fails('get_kitchen', { kitchenId }, undefined, /not found/)
+  const { notifications } = await ok('list_notifications', {}, buyer)
+  assert.equal(notifications.filter((n: any) => n.title.startsWith('Food recall')).length, 1)
+})
+
+test('request limits expire and isolate accounts', async () => {
+  const { requestBudget } = await import('../src/limits.ts')
+  const budget = requestBudget()
+  budget('one', 1, 0)
+  assert.throws(() => budget('one', 1, 100), /Too many/)
+  budget('two', 1, 100)
+  budget('one', 1, 60000)
 })

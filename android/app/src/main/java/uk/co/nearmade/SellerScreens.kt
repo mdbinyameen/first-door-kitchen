@@ -1,6 +1,11 @@
 package uk.co.nearmade
 
 import android.Manifest
+import android.content.Intent
+import android.content.Context
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.time.LocalDate
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,7 +67,14 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     val load = suspend {
         try {
             kitchen = Session.call("get_my_kitchen")
-            orders = Session.call<OrderList>("list_kitchen_orders").orders
+            orders = buildList<Order> {
+                while (true) {
+                    val page = Session.call<OrderList>("list_kitchen_orders", "offset" to size).orders
+                    if (page.isEmpty() || page.last().id == lastOrNull()?.id) break
+                    addAll(page)
+                    if (page.size < 200) break
+                }
+            }.distinctBy { it.id }.byUrgency()
         } catch (e: ApiException) { if (e.status == 404) kitchen = null else throw e }
         loaded = true
     }
@@ -71,6 +83,8 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     val done = { form = "" }
     BackHandler(form.isNotEmpty(), done)
     when {
+        form == "history" -> return SellerHistory(done, onOrder)
+        form.startsWith("copy:") -> return DishForm(kitchen?.dishes?.find { it.id == form.removePrefix("copy:") }?.duplicateDraft(), done)
         form == "settings" -> return KitchenForm(kitchen, done)
         form == "documents" -> return DocumentsForm(kitchen, done)
         form == "pantry" -> return PantryScreen(done)
@@ -85,9 +99,24 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Button({ form = "settings" }) { Text("Set up my kitchen") }
         }
     }
+    val context = LocalContext.current
+    val today = LocalDate.now(ukTime)
+    val week = remember(orders, today) { orders.weekAhead(today) }
+    val waitingCount = orders.count { it.status == "placed" }
+    var dayIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var weekOpen by rememberSaveable { mutableStateOf(false) }
+    val (selectedDay, dayOrders) = week[dayIndex.coerceAtLeast(0)]
+    val shown = if (dayIndex < 0) orders else dayOrders
     Page {
         item {
             Title(k.name)
+            if (k.status == "draft" || k.status == "pending" || k.dishes.none { it.active }) {
+                Heading("Kitchen checklist")
+                Text("✓ Kitchen details saved")
+                Text(if (k.documentsProvided) "✓ Registration details sent" else "Send your registration and documents")
+                Text(if (k.dishes.any { it.active }) "✓ Dish on the menu" else "Add a dish or show a hidden one")
+                if (!k.testMode && !k.onlinePaymentsReady && "online" in k.accepts) Text("Connect your bank under Getting paid")
+            }
             when (k.status) {
                 "pending" -> {
                     Text("Your kitchen isn't open to buyers yet. You can add dishes while you wait.")
@@ -99,14 +128,30 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             }
             if (k.status == "live") {
                 if (k.renewDocuments) Button({ form = "documents" }) { Text("Renew your documents") }
-                if (k.paused) Text("Busy: no new orders until midnight.", fontWeight = FontWeight.Bold)
-                Act(if (k.paused) "Take orders again" else "Busy? Stop new orders today", quiet = !k.paused) { Session.run("pause_orders", "paused" to !k.paused); load() }
+                PauseOrders(k, load)
+                TextButton({
+                    context.shareText("Share my kitchen", "${k.name} · ${BuildConfig.API_URL}/k/${k.id}")
+                }) { Text("Share my kitchen") }
             }
             Heading("Orders")
-            if (orders.isEmpty()) Quiet("New orders appear here.")
+            if (waitingCount > 0) Text("$waitingCount need an answer across all dates", fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(dayIndex < 0, { dayIndex = -1 }, { Text("All open (${orders.size})") })
+                FilterChip(dayIndex == 0, { dayIndex = 0 }, { Text("Today (${week.first().second.size})") })
+                FilterChip(weekOpen, { weekOpen = !weekOpen; if (!weekOpen) dayIndex = -1 }, { Text("Next 7 days") })
+                TextButton({ form = "history" }) { Text("Order history") }
+            }
+            if (weekOpen) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                week.forEachIndexed { index, (date, rows) ->
+                    val label = date.format(DateTimeFormatter.ofPattern("EEE d", Locale.UK))
+                    FilterChip(dayIndex == index, { dayIndex = index }, { Text("$label (${rows.size})") })
+                }
+            }
+            if (shown.isEmpty()) Quiet(if (dayIndex >= 0) "Nothing due on $selectedDay." else "No open orders. Share your kitchen to invite orders.")
+            if (dayOrders.isNotEmpty()) PackingList(selectedDay, dayOrders, onOrder)
         }
-        items(orders.size, { orders[it].id }) {
-            val o = orders[it]
+        items(shown.size, { shown[it].id }) {
+            val o = shown[it]
             val waiting = o.status == "placed"
             // An order that needs an answer stands out in colour and in words.
             if (waiting) Column(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(20.dp), Arrangement.spacedBy(6.dp)) {
@@ -134,12 +179,35 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     FoodPicture(dish.smallPhotoUrl, Modifier.size(56.dp), dish.category, 16.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(dish.name, fontWeight = FontWeight.Medium); Quiet(if (!dish.active) "Hidden" else dish.bag?.let { "${pounds(dish.pricePence)}, ${it.left} left, until ${clock(it.until)}" } ?: pounds(dish.pricePence))
+                        Text(dish.name, fontWeight = FontWeight.Medium); Quiet(if (dish.soldOutToday) "Sold out today" else if (!dish.active) dish.availableFromDay?.let { "Back on $it" } ?: "Hidden" else dish.bag?.let { "${pounds(dish.pricePence)}, ${it.left} left, until ${clock(it.until)}" } ?: pounds(dish.pricePence))
                         if (dish.photoUrl == null && dish.bag == null) Text("Needs a photo", color = MaterialTheme.colorScheme.primary)
                     }
                     if (dish.bag == null) IconButton({ form = "dish:${dish.id}" }) { Icon(painterResource(R.drawable.ic_edit), "Edit ${dish.name}") }
                     IconButton({ scope.launch { try { Session.run("set_dish_active", "dishId" to dish.id, "active" to !dish.active); load() } catch (e: ApiException) { problem = e.message } } }) {
                         Icon(painterResource(if (dish.active) R.drawable.ic_visibility else R.drawable.ic_visibility_off), if (dish.active) "Hide ${dish.name}" else "Show ${dish.name}")
+                    }
+                }
+                if (dish.bag == null) {
+                    var choosing by rememberSaveable { mutableStateOf(false) }
+                    var date by rememberSaveable { mutableStateOf<String?>(null) }
+                    FlowRow {
+                        TextButton({ form = "copy:${dish.id}" }) { Text("Duplicate") }
+                        if (dish.active) TextButton({
+                            scope.launch {
+                                try { Session.run("set_dish_active", "dishId" to dish.id, "active" to false, "todayOnly" to true); load() }
+                                catch (e: ApiException) { problem = e.message }
+                            }
+                        }) { Text("Sold out today") }
+                        TextButton({ choosing = true }) { Text("Schedule") }
+                    }
+                    if (choosing) ChooseDay(dish.availableFromDay, 1, 365, { choosing = false }) { date = it }
+                    date?.let { day ->
+                        Act("Hide until $day", quiet = true) {
+                            Session.run("set_dish_active", "dishId" to dish.id, "active" to false, "availableFromDay" to day)
+                            date = null
+                            load()
+                        }
+                        TextButton({ date = null }) { Text("Cancel") }
                     }
                 }
             }
@@ -201,7 +269,12 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
         if (answers[Manifest.permission.ACCESS_COARSE_LOCATION] == true) DeliveryService.start(context, id) else refused = true
     }
-    Refresh(id) { order = Session.call<OrderList>("list_kitchen_orders", "includeFinished" to true).orders.find { it.id == id } }
+    var unavailable by remember(id) { mutableStateOf(false) }
+    Refresh(id) {
+        try { order = Session.call("get_kitchen_order", "orderId" to id) }
+        catch (e: ApiException) { if (e.status == 404) unavailable = true else throw e }
+    }
+    if (unavailable) return Page { item { Title("Order unavailable"); Quiet("Go back to your kitchen to see your orders.") } }
     val o = order ?: return Waiting()
     val answer: suspend (Boolean) -> Unit = { order = Session.call("respond_to_order", "orderId" to id, "accept" to it, "allergyConfirmed" to allergyConfirmed) }
     Page {
@@ -211,7 +284,11 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Line("For", o.buyerName.orEmpty()); Line(if (o.fulfilment == "pickup") "Pickup" else "Delivery", o.time)
             o.deliveryAddress?.let { Text(it) }
             o.paidInPerson?.let { Text(if (o.payment == "due") "Collect ${pounds(o.totalPence)} $it" else "Paid $it", fontWeight = FontWeight.Bold) } ?: if (o.payment == "paid") Text("Paid online") else Unit
+            o.reason?.let { Text(it) }
             OrderItems(o)
+            if (o.status in listOf("accepted", "cooking", "ready", "out_for_delivery", "completed")) {
+                TextButton({ context.shareText("Packing label", o.packingLabel()) }) { Text("Share packing label with allergens") }
+            }
             if (o.status == "placed") {
                 o.allergyNote?.let { Toggle("I can safely make this for someone with: $it", allergyConfirmed) { on -> allergyConfirmed = on } }
                 Act("Accept order", enabled = o.allergyNote == null || allergyConfirmed) { answer(true) }
@@ -233,7 +310,8 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             if (o.status == "out_for_delivery") {
                 Quiet("Your buyer sees where you are only until you mark this as delivered.")
                 OutlinedButton({
-                    ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
+                    val location = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    ask.launch(if (android.os.Build.VERSION.SDK_INT >= 33) location + Manifest.permission.POST_NOTIFICATIONS else location)
                 }, Modifier.fillMaxWidth()) { Text("Share my location with the buyer") }
             }
         }
@@ -347,7 +425,8 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     Page {
         item {
             TextButton(done) { Text("Back") }
-            Title(if (dish == null) "Add a dish" else "Edit dish")
+            Title(if (dish?.id.isNullOrEmpty()) "Add a dish" else "Edit dish")
+            if (dish?.id == "") Quiet("Give this copy a name, add a photo and answer all 14 allergens again.")
             PhotoField("Dish photo", dish?.photoUrl, photo) { photo = it }
             Heading("Quick start")
             Field("What it is, the price and how many you make", notes, lines = 2) { notes = it }
@@ -394,7 +473,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             if (allClear) Toggle("I've checked: this dish has none of the 14 allergens", noneConfirmed) { noneConfirmed = it }
             Act("Save dish", enabled = unanswered == 0 && (!allClear || noneConfirmed) && (questions == null || listingChecked)) {
                 Session.run(
-                    "save_dish", "dishId" to dish?.id, "name" to name, "description" to about, "pricePence" to pence(cost), "ingredients" to ingredients,
+                    "save_dish", "dishId" to dish?.id?.ifEmpty { null }, "name" to name, "description" to about, "pricePence" to pence(cost), "ingredients" to ingredients,
                     "allergens" to answers, "allergenDetail" to detail, "noAllergensConfirmed" to noneConfirmed, "portionsPerDay" to portions,
                     "category" to type, "diets" to diets, "photo" to photo?.base64(),
                 )
@@ -402,4 +481,90 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             }
         }
     }
+}
+
+@Composable private fun PauseOrders(k: Kitchen, reload: suspend () -> Unit) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var back by rememberSaveable { mutableStateOf<String?>(null) }
+    if (k.paused) Text(k.pausedUntilDay?.let { "New orders paused until $it" } ?: "New orders paused", fontWeight = FontWeight.Bold)
+    Act(if (k.paused) "Take orders again" else "Busy? Stop new orders today", quiet = !k.paused) {
+        Session.run("pause_orders", "paused" to !k.paused)
+        back = null
+        reload()
+    }
+    TextButton({ picking = true }) { Text("Holiday · choose first day back") }
+    if (picking) ChooseDay(back ?: k.pausedUntilDay, 1, 365, { picking = false }) { back = it }
+    back?.let { day ->
+        Quiet("Existing orders still need to be fulfilled.")
+        Act("Pause new orders until $day") {
+            Session.run("pause_orders", "paused" to true, "untilDay" to day)
+            back = null
+            reload()
+        }
+        TextButton({ back = null }) { Text("Cancel") }
+    }
+}
+
+@Composable private fun PackingList(day: LocalDate, today: List<Order>, onOrder: (String) -> Unit) {
+    val context = LocalContext.current
+    var show by rememberSaveable(day) { mutableStateOf(false) }
+    val confirmed = today.filter { it.status in listOf("accepted", "cooking", "ready") }
+    if (confirmed.isEmpty()) return
+    TextButton({ show = !show }) { Text(if (show) "Hide prep and packing" else "Prep and packing · $day") }
+    if (!show) return
+    val prep = confirmed.prepTotals()
+    if (prep.isNotEmpty()) {
+        Heading("To cook or cooking")
+        prep.forEach { (name, count) -> Line(name, "× $count") }
+        TextButton({ context.shareText("Prep list", prep.joinToString("\n", "Prep · $day\n") { (name, count) -> "$count × $name" }) }) { Text("Share prep list") }
+    }
+    Heading("Packing by order")
+    confirmed.sortedBy { it.dueAt }.forEach { o ->
+        Column(Modifier.fillMaxWidth().clickable { onOrder(o.id) }.padding(vertical = 8.dp)) {
+            Text("${o.time} · ${o.fulfilment.capital()} · ${o.buyerName.orEmpty()}", fontWeight = FontWeight.Bold)
+            Quiet(o.statusText)
+            o.allergyNote?.let { Text("Allergies: $it", fontWeight = FontWeight.Bold) }
+            o.note?.let { Text(it) }
+            o.items.forEach { Text("${it.quantity} × ${it.name}") }
+        }
+        HorizontalDivider()
+    }
+}
+
+@Composable private fun SellerHistory(done: () -> Unit, onOrder: (String) -> Unit) {
+    var orders by remember { mutableStateOf<List<Order>?>(null) }
+    var offset by remember { mutableIntStateOf(0) }
+    var more by remember { mutableStateOf(false) }
+    suspend fun load(start: Int) {
+        val page = Session.call<OrderList>("list_kitchen_orders", "includeFinished" to true, "offset" to start).orders
+        orders = (orders.orEmpty().take(start) + page).distinctBy { it.id }
+        offset = start + page.size
+        more = page.size == 200
+    }
+    Refresh { load(0) }
+    Page {
+        item {
+            TextButton(done) { Text("Back to kitchen") }
+            Title("Order history")
+            Quiet("All orders, latest due date first")
+        }
+        val rows = orders
+        if (rows == null) item { Waiting() }
+        else if (rows.isEmpty()) item { Quiet("Your orders will appear here.") }
+        else items(rows.size, { rows[it].id }) {
+            val order = rows[it]
+            Column(Modifier.fillMaxWidth().clickable { onOrder(order.id) }.padding(vertical = 12.dp)) {
+                Line(order.time, pounds(order.totalPence))
+                Text(listOfNotNull(order.buyerName, order.statusText).joinToString(" · "))
+                Quiet(order.items.joinToString { item -> "${item.quantity} × ${item.name}" })
+            }
+            HorizontalDivider()
+        }
+        if (more) item { Act("Show older orders", quiet = true) { load(offset) } }
+    }
+}
+
+private fun Context.shareText(title: String, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    startActivity(Intent.createChooser(send, title))
 }

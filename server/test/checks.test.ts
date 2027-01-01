@@ -44,7 +44,7 @@ before(async () => {
   await account(); await db.run('UPDATE users SET isAdmin = 1')
   staff = (await post('/auth/sign-in', { email: 'p1@example.com', password: 'long-enough-1' })).body.token
 })
-beforeEach(async () => { await db.run("UPDATE kitchens SET foodId = NULL, checkAt = NULL, status = 'draft'"); list = [entry()]; down = false; clock = new Date('2027-01-04T10:00:00Z') })
+beforeEach(async () => { process.env.NEARMADE_AUTO_APPROVE = '1'; await db.run("UPDATE kitchens SET foodId = NULL, checkAt = NULL, status = 'draft'"); list = [entry()]; down = false; clock = new Date('2027-01-04T10:00:00Z') })
 after(async () => { server.closeAllConnections(); server.close(); await db.close(); await admin.run(`DROP DATABASE ${name}`); await admin.close() })
 
 test('names match loosely, postcodes strictly', () => {
@@ -55,7 +55,7 @@ test('names match loosely, postcodes strictly', () => {
   assert.deepEqual(ids([entry({ name: 'Ashas Bakes and Co' }), entry({ id: '2', name: 'Ashas Bakes and Co', postcode: 'E17 7JN' })]), ['2'])
 })
 
-test('a clear match goes live and buyers see the rating', async () => {
+test('test servers can opt into automatic approval and buyers see the rating', async () => {
   const k = await open()
   assert.deepEqual([k.status, k.waitingFor], ['live', []])
   const shown = await ok('get_kitchen', { kitchenId: k.id })
@@ -111,6 +111,7 @@ test('documents stay private and must be real, dated and present', async () => {
   const { id } = await ok('get_my_kitchen', {}, token)
   await fails('get_kitchen_document', { kitchenId: id, kind: 'insurance' }, token, /does not allow/)
   assert.ok((await ok('get_kitchen_document', { kitchenId: id, kind: 'insurance' }, staff)).photo)
+  assert.deepEqual(await db.all('SELECT event FROM staffAudit WHERE kitchenId = ?', id), [{ event: 'view_insurance' }])
   await ok('submit_kitchen_documents', documents, token)
   clock = new Date(clock.getTime() + day)
   await fails('submit_kitchen_documents', { ...documents, documentsExpire: '2027-12-30' }, token, /new document/)
@@ -137,4 +138,35 @@ test('illness reported by a recent buyer pauses the kitchen, a stranger cannot',
   await ok('submit_kitchen_documents', documents, k.token); await later(2); assert.equal((await mine(k)).status, 'pending')
   await ok('review_kitchen', { kitchenId: k.id, decision: 'approve', message: 'Looked into it' }, staff)
   await later(7); assert.equal((await mine(k)).status, 'live')
+})
+
+test('new submissions and renewals wait for staff even after a clear match and daily rechecks', async () => {
+  delete process.env.NEARMADE_AUTO_APPROVE
+  const k = await open()
+  assert.equal(k.status, 'pending')
+  assert.match(k.waitingFor.join(), /Staff/)
+  await later(2)
+  assert.equal((await mine(k)).status, 'pending')
+  assert.equal((await post('/api/get_kitchen', { kitchenId: k.id })).status, 404)
+  const queue = (await ok('list_kitchens_for_review', {}, staff)).kitchens
+  assert.equal(queue.find((row: any) => row.id === k.id).foodRating, '5')
+  await ok('review_kitchen', { kitchenId: k.id, decision: 'approve', message: 'Approved' }, staff)
+  await later(7)
+  assert.equal((await mine(k)).status, 'live')
+  await upload(k.token)
+  await ok('submit_kitchen_documents', { ...documents, documentsExpire: '2027-12-31' }, k.token)
+  await later(2)
+  assert.equal((await mine(k)).status, 'pending')
+})
+
+test('production ignores automatic approval even after the public list recovers', async t => {
+  const previous = process.env.NODE_ENV
+  t.after(() => { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous })
+  process.env.NODE_ENV = 'production'
+  down = true
+  const k = await open()
+  assert.match(k.waitingFor.join(), /Staff/)
+  down = false
+  await later(1)
+  assert.equal((await mine(k)).status, 'pending')
 })
