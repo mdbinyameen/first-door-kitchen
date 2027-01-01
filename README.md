@@ -81,6 +81,13 @@ Alerts reach an Android phone through Firebase, even when the app is closed. Wit
 2. Save its `google-services.json` in `android/app/`. Git ignores it. For releases, run `gh variable set GOOGLE_SERVICES_JSON < android/app/google-services.json`.
 3. In Project settings, under Service accounts, make a private key. Set the whole file as `FIREBASE_SERVICE_ACCOUNT` on the server. **This one is secret.**
 
+### Email
+
+With an email service, new accounts confirm their address before their first order or kitchen, and "Forgot password?" works in both apps. Without it, neither happens, and staff make password links with `reset-link.ts`. A private trial skips the confirmation.
+
+1. Create a [Resend](https://resend.com) account, add your domain with its Ireland region, and add the DNS records it shows.
+2. Set `EMAIL_API_KEY` and `EMAIL_FROM`, such as `Nearmade <hello@your-domain>`, on the server. **The key is secret.**
+
 ### Private trial
 
 Set `NEARMADE_TRIAL` to the invited email addresses, separated by commas, to test with pretend orders. Only those addresses can create an account. Kitchens open without documents, document uploads are refused, and the order page says that nothing is real. Leave out the Stripe settings and `NEARMADE_DEMO`: the server refuses to start with either.

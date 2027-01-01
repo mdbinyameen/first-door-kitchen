@@ -35,6 +35,7 @@ struct SignInForm: View {
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
+    @State private var sentTo: String?
     @State private var problem: String?
 
     var body: some View {
@@ -48,6 +49,10 @@ struct SignInForm: View {
             ActionButton(title: isNew ? "Create account" : "Sign in", problem: $problem) {
                 try await session.signIn(email: email, password: password, name: isNew ? name : nil)
             }.disabled(email.isEmpty || password.isEmpty || (isNew && name.isEmpty))
+            if !isNew {
+                Section { ActionButton(title: "Forgot password?", problem: $problem) { try await session.forgotPassword(email: email); sentTo = email }.disabled(email.isEmpty) }
+                    footer: { if let sentTo { Text("If \(sentTo) has an account, we sent a link to choose a new password. Check your spam folder too.") } }
+            }
         }.onPeach().failure($problem)
     }
 }

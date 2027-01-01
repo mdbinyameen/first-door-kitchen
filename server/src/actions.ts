@@ -29,6 +29,8 @@ export type Context = {
   trial?: boolean
   /** Missing means alerts appear only inside the app. */
   push?: Push
+  /** Throws until the person has confirmed their email. Missing means no check. */
+  requireEmail?: () => Promise<void>
 }
 export class ActionError extends Error {
   status: number
@@ -102,6 +104,8 @@ export async function runAction(name: string, input: unknown, context: Context) 
   }
   const parsed = found.input.safeParse(input ?? {})
   if (!parsed.success) throw new ActionError(z.prettifyError(parsed.error))
+  // Before the first order or kitchen, so a made-up address cannot hold food or open a kitchen.
+  if (name === 'place_order' || name === 'save_kitchen') await context.requireEmail?.()
   return found.run(parsed.data, context)
 }
 
