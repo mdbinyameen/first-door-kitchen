@@ -20,12 +20,14 @@ export function allergenText(item: Row) {
     || 'Seller lists none of the 14 allergens.'
 }
 
+const trialNotice = '<p class="warn"><strong>This is a private trial.</strong> Use made-up details only. Kitchens and orders are pretend, and no food is sold.</p>'
+
 export async function storefront(c: Context, kitchenId: string) {
   // Use only the same public fields buyers see. Never fetch the seller's private profile.
   const k = await runAction('get_kitchen', { kitchenId }, c) as Row
   const photo = (row: Row) => row.photoUrl ? `<img alt="" loading="lazy" src="${escape(row.photoUrl)}">` : ''
   const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].filter((_, i) => k.openDays.includes(i)).join(', ')
-  return page(k.name, `${photo(k)}<p>${escape(k.cuisine)} · ${escape(k.area)}</p><p>${escape(k.about)}</p>
+  return page(k.name, `${c.trial ? trialNotice : ''}${photo(k)}<p>${escape(k.cuisine)} · ${escape(k.area)}</p><p>${escape(k.about)}</p>
     ${k.paused ? `<p class="warn">Advance orders paused until ${escape(k.pausedUntilDay)}.</p>` : ''}
     <p>${days} · ${escape(k.openFrom)}–${escape(k.openTo)} UK time · ${k.noticeHours} hours’ notice</p>
     <p>Minimum ${pounds(k.minimumOrderPence)} · ${k.offersDelivery ? 'Delivery ' + pounds(k.deliveryFeePence) + ' within the delivery area' : 'Pickup only'}</p>
@@ -37,17 +39,17 @@ export async function storefront(c: Context, kitchenId: string) {
       <strong>${escape(allergenText(d))}</strong> ${escape(d.allergenDetail)}</article>`).join('') || '<p>No dishes on sale right now.</p>'}`)
 }
 
-export function policies(path: string) {
+export function policies(path: string, trial = false) {
   const email = process.env.NEARMADE_SUPPORT_EMAIL
   const contact = email && /^[\w.+-]+@[\w.-]+$/.test(email) ? `<a href="mailto:${escape(email)}">${escape(email)}</a>` : 'the organiser of your trial'
   const owner = escape(process.env.NEARMADE_OPERATOR || 'Nearmade')
-  const draft = process.env.NEARMADE_POLICY_VERSION ? `<p>Version ${escape(process.env.NEARMADE_POLICY_VERSION)}</p>` : '<p class="warn">Draft for trial use. The operator must complete and review this information before public launch.</p>'
+  const draft = (trial ? trialNotice : '') + (process.env.NEARMADE_POLICY_VERSION ? `<p>Version ${escape(process.env.NEARMADE_POLICY_VERSION)}</p>` : '<p class="warn">Draft for trial use. The operator must complete and review this information before public launch.</p>')
   const days = Number(process.env.PRIVATE_ORDER_DAYS)
   if (path === '/privacy') return page('Your privacy', `${draft}<p>${owner} operates Nearmade. Contact ${contact} about your information.</p>
     <h2>Finding and ordering food</h2><p>We use your account, order and payment details to provide the service and fulfil your contract. Nearby search uses a rounded location or a postcode. We look up postcodes with postcodes.io. Your order goes to your chosen kitchen, including your name and delivery address where needed. Accepted pickup orders show buyers the collection address. Delivery tracking shares the courier’s position during delivery.</p>
     <h2>Optional allergy notes</h2><p>With your explicit consent we store your note and share it with the kitchen so it can decide whether to accept your order. You can leave it blank. Never order if you are unsure. Contact ${contact} to withdraw consent. Withdrawal does not affect previous lawful use. An open order may need to be cancelled for safety.</p>
     <h2>Selling and support</h2><p>Public listings include menu, photos and approximate area. We use registration details, documents, Food Standards Agency records and staff review to assess sellers. We use reports and access logs for our legitimate interests in preventing fraud and managing safety. We keep records needed for tax and legal duties. Reviews are public.</p>
-    <h2>Other services</h2><p>Depending on your choices we use hosting and storage providers, Stripe for payments, Resend for email, Apple or Firebase for alerts, and Anthropic for AI drafts from photos, bills and text you submit. Remove personal details before using AI. Assistants you connect can access information within your chosen permissions. Following a kitchen subscribes you to its offers. Unfollow to stop them or turn off alerts on your phone.</p>
+    <h2>Other services</h2><p>Depending on your choices we use hosting and storage providers, Stripe for payments, Resend for email, Apple or Firebase for alerts, Apple or Google for maps, and Anthropic for AI drafts from photos, bills and text you submit. Remove personal details before using AI. Assistants you connect can access information within your chosen permissions. Following a kitchen subscribes you to its offers. Unfollow to stop them or turn off alerts on your phone.</p>
     <h2>Retention and rights</h2><p>${days > 0 ? `We remove order notes and delivery addresses in a daily cleanup after ${days} days from the later of booking or scheduled fulfilment for closed or expired orders.` : 'Automatic expiry of order notes and addresses is not configured for this trial.'} Account deletion clears profile details, buyer notes and addresses. Financial history, reports and reviews may remain. Contact us to ask for access, correction, portability, restriction or erasure, object to processing, or ask about overseas safeguards. You can also complain to the <a href="https://ico.org.uk/make-a-complaint/">ICO</a>.</p>
     <p>These information pages do not set advertising cookies. Payment providers have their own notices.</p>`)
   if (path === '/terms') return page('Ordering and selling', `${draft}<p>${owner} operates the marketplace. Contact ${contact} for help or to raise a complaint.</p>

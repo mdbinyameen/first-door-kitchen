@@ -139,6 +139,6 @@ const remindExpiring = (c: Context) => atomically(c, async c => {
     today, week, month, today, week)) {
     const expired = k.documentsExpire < today
     await notify(c, k.ownerId, expired ? 'Your documents have expired' : 'Your documents expire soon',
-      expired ? 'Buyers cannot find your kitchen until you send new ones.' : `Send new ones before ${k.documentsExpire.split('-').reverse().join('/')} to stay open.`, { kitchenId: k.id })
+      expired ? 'Buyers cannot find your kitchen until you send new ones.' : `Send new ones before ${k.documentsExpire.split('-').reverse().join('/')}. Buyers cannot find your kitchen while our staff review them.`, { kitchenId: k.id })
   }
 })

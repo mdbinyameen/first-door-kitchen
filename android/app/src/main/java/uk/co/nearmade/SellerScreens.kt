@@ -95,7 +95,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
     val k = kitchen ?: return Page {
         item {
             Title("Cook at home? Sell to people nearby.")
-            Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.", Modifier.padding(vertical = 12.dp))
+            Text("You need council food registration (free), a hygiene certificate and insurance. Our staff review what you send before buyers can see your kitchen.", Modifier.padding(vertical = 12.dp))
             Button({ form = "settings" }) { Text("Set up my kitchen") }
         }
     }
@@ -113,7 +113,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             if (k.status == "draft" || k.status == "pending" || k.dishes.none { it.active }) {
                 Heading("Kitchen checklist")
                 Text("✓ Kitchen details saved")
-                Text(if (k.documentsProvided) "✓ Registration details sent" else "Send your registration and documents")
+                if (k.status != "live") Text(if (k.documentsProvided) "✓ Registration details sent" else "Send your registration and documents")
                 Text(if (k.dishes.any { it.active }) "✓ Dish on the menu" else "Add a dish or show a hidden one")
                 if (!k.testMode && !k.onlinePaymentsReady && "online" in k.accepts) Text("Connect your bank under Getting paid")
             }

@@ -152,8 +152,10 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var avoid by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     var diets by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var kitchens by remember { mutableStateOf<List<Kitchen>?>(null) }
-    var nextOffset by remember { mutableStateOf<Int?>(null) }
+    // New filters start empty. Coming back to the app keeps the list on screen while it reloads, even offline.
+    val filterKeys = arrayOf(nearMe, postcode, query, mode, onlyFavourites, avoid, type, diets, day)
+    var kitchens by remember(*filterKeys) { mutableStateOf<List<Kitchen>?>(null) }
+    var nextOffset by remember(*filterKeys) { mutableStateOf<Int?>(null) }
     suspend fun load(offset: Int) {
         fun filters() = arrayOf("postcode" to postcode.takeIf { !nearMe }, "lat" to here?.first, "lng" to here?.second, "query" to query, "day" to day, "deliveryOnly" to delivers, "readyNow" to ready, "favourites" to onlyFavourites, "radiusKm" to if (onlyFavourites) 50 else 8, "avoidAllergens" to avoid, "category" to type, "diets" to diets)
         val asked = filters()
@@ -162,9 +164,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         kitchens = if (offset == 0) found.kitchens else (kitchens.orEmpty() + found.kitchens).distinctBy { it.id }
         nextOffset = found.nextOffset
     }
-    Refresh(nearMe, postcode, query, delivers, ready, onlyFavourites, avoid, type, diets, day) {
-        kitchens = null
-        nextOffset = null
+    Refresh(*filterKeys) {
         delay(300)
         if (nearMe && here == null) try { here = context.findHere() } catch (e: ApiException) { problem = e.message; near(false); return@Refresh }
         load(0)

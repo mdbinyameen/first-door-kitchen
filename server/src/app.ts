@@ -126,7 +126,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       budget('peer:' + peer, 600)
       if (post && (path.startsWith('/auth/') || path.startsWith('/oauth/'))) budget('login:' + peer, 60)
     }
-    if (req.method === 'GET' && ['/privacy', '/terms', '/delete-account'].includes(path)) return send(res, 200, policies(path))
+    if (req.method === 'GET' && ['/privacy', '/terms', '/delete-account'].includes(path)) return send(res, 200, policies(path, !!trial))
     if (req.method === 'GET' && path.startsWith('/k/')) return send(res, 200, await storefront(context(), path.slice(3)))
     if (path === '/mcp') {
       let user

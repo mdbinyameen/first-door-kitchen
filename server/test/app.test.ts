@@ -100,6 +100,7 @@ test('public menu and notices use public information only', async () => {
   assert.match(page, /Contains fish/)
   assert.doesNotMatch(page, /Secret Road|7JN|seller@example|51\.5843/)
   for (const path of ['/privacy', '/terms', '/delete-account']) assert.equal((await fetch(base + path)).status, 200)
+  assert.doesNotMatch(page + await (await fetch(base + '/privacy')).text(), /private trial/)
 })
 
 test('day search checks opening hours and holiday return at London midnight', async () => {

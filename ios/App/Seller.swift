@@ -23,8 +23,10 @@ struct SellerView: View {
                     if kitchen.status != "live" || !kitchen.dishes.contains(where: { $0.active }) {
                         Section("Kitchen setup") {
                             Label("Kitchen details saved", systemImage: "checkmark.circle.fill")
-                            Label("Documents submitted", systemImage: kitchen.documentsProvided ? "checkmark.circle.fill" : "circle")
-                            if kitchen.status != "live" { StatusNote(kitchen: kitchen) { sheet = .documents } }
+                            if kitchen.status != "live" {
+                                Label("Documents submitted", systemImage: kitchen.documentsProvided ? "checkmark.circle.fill" : "circle")
+                                StatusNote(kitchen: kitchen) { sheet = .documents }
+                            }
                             if kitchen.dishes.contains(where: { $0.active }) {
                                 Label("Menu started", systemImage: "checkmark.circle.fill")
                             } else { Button("Add a dish to your menu", systemImage: "plus.circle") { sheet = .dish(nil) } }
@@ -87,7 +89,7 @@ struct SellerView: View {
                 } else if loaded {
                     Section {
                         Text("Cook at home? Sell to people nearby.").font(.heading(22, .title2))
-                        Text("You need council food registration (free), a hygiene certificate and insurance. If the public hygiene list and your documents match, you go live straight away.")
+                        Text("You need council food registration (free), a hygiene certificate and insurance. Our staff review what you send before buyers can see your kitchen.")
                         Button("Set up my kitchen") { sheet = .settings }.mainButton()
                     }
                 }

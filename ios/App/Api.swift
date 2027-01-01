@@ -177,7 +177,8 @@ nonisolated func pounds(_ pence: Int) -> String { (Decimal(pence) / 100).formatt
         let current = token
         if everywhere { try await run("revoke_sessions") }
         else {
-            let _: Done = try await send("auth/sign-out", device.map { ["device": $0] } ?? [:])
+            // Still let someone sign out on this phone offline.
+            let _: Done? = try? await send("auth/sign-out", device.map { ["device": $0] } ?? [:])
         }
         if current == token { signOut() }
     }
