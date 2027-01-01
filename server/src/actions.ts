@@ -7,6 +7,7 @@ import type { Push } from './push.ts'
 import type { Payments } from './stripe.ts'
 import { cleanJpeg, removePhoto, savePhoto } from './photo.ts'
 import { isLow, stockRows, useStock } from './stock.ts'
+import { bestDiscount, foodPence, inviteCode, inviterFor, offerLabel, publicOffers, rewardInviter, runningOffers, stampCard } from './discounts.ts'
 
 // Every feature is one action here. The app API, the MCP tools, the CLI and openapi.json are all generated from this list.
 
@@ -55,7 +56,7 @@ export function action<S extends z.ZodRawShape>(
 ) {
   actions.push({ name, scope, readOnly, description, input: z.strictObject(shape), run: run as Action['run'] })
 }
-function publicAction<S extends z.ZodRawShape>(
+export function publicAction<S extends z.ZodRawShape>(
   name: string, description: string, shape: S,
   run: (input: z.output<z.ZodObject<S>>, context: Context) => unknown,
 ) {
@@ -79,7 +80,7 @@ const category = z.enum(Object.keys(categories) as Category[])
 const paymentNames = { online: 'online', card: 'card in person', cash: 'cash' } as const
 type PayWith = keyof typeof paymentNames
 const payWith = z.enum(Object.keys(paymentNames) as PayWith[])
-/** Our share of the food price. The delivery fee is the seller's. */
+/** Our share of the food price after any discount. The delivery fee is the seller's. */
 const commissionRate = 0.1
 /** At this much owed commission, a kitchen can only take online payments. */
 const owedLimitPence = 5000
@@ -94,6 +95,8 @@ export const photo = z.string().max(2_000_000).describe('A JPEG photo as base64,
 export const id = z.string().min(1).max(64)
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour time, for example 17:30')
 export const text = (max: number) => z.string().trim().min(1).max(max)
+export const voucherCode = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{3,20}$/, 'Codes have 3 to 20 letters and numbers.')
+export const orderedItems = z.array(z.strictObject({ dishId: id, quantity: z.int().min(1).max(100) })).min(1).max(30)
 
 export async function runAction(name: string, input: unknown, context: Context) {
   const found = actions.find(a => a.name === name)
@@ -223,7 +226,7 @@ function orderView(c: Context, o: Row, viewer: 'buyer' | 'seller') {
     id: o.id, kitchenId: o.kitchenId, kitchenName: o.kitchenName, kitchenPhotoUrl: photoUrls(c, o.kitchenPhotoId).smallPhotoUrl, status: o.status, payment: o.payment, payWith: o.payWith as PayWith,
     pin: viewer === 'buyer' && underway ? o.pin as string : null, commissionPence: viewer === 'seller' ? o.commissionPence as number | null : null,
     fulfilment: o.fulfilment, dueAt: o.dueAt, collectFrom: collectFrom(o), items: JSON.parse(o.items),
-    subtotalPence: o.subtotalPence, deliveryFeePence: o.deliveryFeePence, totalPence: o.totalPence,
+    subtotalPence: o.subtotalPence, deliveryFeePence: o.deliveryFeePence, discountPence: o.discountPence, discountLabel: o.discountLabel as string | null, totalPence: o.totalPence,
     note: o.note, allergyNote: o.allergyNote, reason: o.reason,
     paymentUrl: viewer === 'buyer' && o.status === 'awaiting_payment' ? `${c.baseUrl}/pay/${o.payToken}` : null,
     pickup: viewer === 'buyer' && underway && o.fulfilment === 'pickup'
@@ -319,14 +322,15 @@ publicAction('search_kitchens',
       ORDER BY n.distance, n.id LIMIT ? OFFSET ?`,
       ...nearValues, input.radiusKm, input.deliveryOnly, input.favourites, viewer, ...matchValues, pageSize + 1, input.offset)
     const ids = found.slice(0, pageSize).map(k => k.id as string)
-    const [kitchens, dishes] = await Promise.all([
+    const [kitchens, dishes, offers] = await Promise.all([
       c.db.all(`${kitchenRows} WHERE k.id = ANY(?)`, viewer, ids),
       c.db.all(`SELECT d.*, ${bags.sold} sold FROM dishes d JOIN kitchens n ON n.id = d.kitchenId WHERE n.id = ANY(?) AND ${matches} ORDER BY d.seq`, ids, ...matchValues),
+      publicOffers(c, ids),
     ])
     return {
       kitchens: ids.flatMap(id => {
         const k = kitchens.find(k => k.id === id)
-        return k ? { ...kitchenView(c, k, from), dishes: dishes.filter(d => d.kitchenId === id).map(dishView(c)) } : []
+        return k ? { ...kitchenView(c, k, from), offers: offers(id), dishes: dishes.filter(d => d.kitchenId === id).map(dishView(c)) } : []
       }),
       nextOffset: found.length > pageSize ? input.offset + pageSize : null,
       allergenWarning: 'Allergen answers come from the seller. Home kitchens carry a cross-contamination risk.',
@@ -338,7 +342,7 @@ publicAction('get_kitchen', 'Get one kitchen with its full menu, allergens, open
   async (input, c) => {
     const k = await liveKitchen(c, input.kitchenId)
     return {
-      ...kitchenView(c, k),
+      ...kitchenView(c, k), offers: (await publicOffers(c, [k.id]))(k.id), stampCard: await stampCard(c, k, c.user?.id),
       dishes: (await c.db.all(`SELECT d.*, ${bagSql(c).sold} sold FROM dishes d WHERE d.kitchenId = ? AND ${visibleDish(c)} AND ${bagSql(c).open} ORDER BY d.bagUntil IS NULL, d.seq`, k.id)).map(dishView(c)),
       reviews: await c.db.all('SELECT rating, comment FROM reviews WHERE kitchenId = ? ORDER BY seq DESC LIMIT 20', k.id),
     }
@@ -348,7 +352,7 @@ action('place_order', 'order', false,
   'Reserve dishes for a date and time. Returns the order with a paymentUrl. The order only reaches the kitchen after the buyer opens paymentUrl and pays or confirms, so always give them that link. Confirm items, allergens, time and total with the buyer first. Orders not paid or confirmed lapse after 30 minutes. A dish with a "bag" is ready today: order bags on their own, for pickup, without an allergyNote. They are collected between bag.from and bag.until, whatever dueAt says, and cannot be cancelled.',
   {
     kitchenId: id,
-    items: z.array(z.strictObject({ dishId: id, quantity: z.int().min(1).max(100) })).min(1).max(30),
+    items: orderedItems,
     fulfilment: z.enum(['pickup', 'delivery']),
     payWith: payWith.default('online').describe('One of the kitchen\'s "accepts". Card and cash are paid to the seller at handover.'),
     dueAt: z.iso.datetime({ offset: true }).describe('Pickup or delivery time, ISO 8601 with offset'),
@@ -356,6 +360,7 @@ action('place_order', 'order', false,
     allergyConsent: z.boolean().optional().describe('Only true with explicit buyer consent to store and share this allergy note with the kitchen.'),
     allergyNote: text(500).optional().describe("The buyer's own allergies. The seller must confirm these to accept."),
     note: text(500).optional(),
+    code: voucherCode.optional().describe('A voucher code from this kitchen. Check the price first with price_order. Other offers apply by themselves.'),
   },
   async (input, c) => {
     const k = await liveKitchen(c, input.kitchenId)
@@ -405,8 +410,8 @@ action('place_order', 'order', false,
       })
       // A double tap, or a retry after a lost connection, gets the order it already made. A changed price or allergen makes a new one.
       const again = await c.db.get(`SELECT id FROM orders WHERE buyerId = ? AND kitchenId = ? AND status = 'awaiting_payment' AND payBy > ? AND items = ? AND dueAt = ? AND fulfilment = ? AND payWith = ?
-        AND deliveryAddress IS NOT DISTINCT FROM ? AND note IS NOT DISTINCT FROM ? AND allergyNote IS NOT DISTINCT FROM ?`,
-      c.user.id, k.id, c.now().getTime(), JSON.stringify(items), due.toISOString(), input.fulfilment, input.payWith, address, input.note ?? null, input.allergyNote ?? null)
+        AND deliveryAddress IS NOT DISTINCT FROM ? AND note IS NOT DISTINCT FROM ? AND allergyNote IS NOT DISTINCT FROM ? AND voucherCode IS NOT DISTINCT FROM ?`,
+      c.user.id, k.id, c.now().getTime(), JSON.stringify(items), due.toISOString(), input.fulfilment, input.payWith, address, input.note ?? null, input.allergyNote ?? null, input.code ?? null)
       if (again) return orderView(c, await buyerOrder(c, again.id), 'buyer')
       for (const { dishId, name, quantity } of items) {
         const left = menu.find(d => d.id === dishId)!.portionsPerDay - reserved.filter(r => r.dishId === dishId).reduce((sum, r) => sum + r.quantity, 0)
@@ -415,7 +420,9 @@ action('place_order', 'order', false,
       const subtotalPence = items.reduce((sum, i) => sum + i.pricePence * i.quantity, 0)
       if (!collect && subtotalPence < k.minimumOrderPence) throw new ActionError(`Minimum order is ${pounds(k.minimumOrderPence)}.`)
       const deliveryFeePence = address ? k.deliveryFeePence : 0
-      const totalPence = subtotalPence + deliveryFeePence
+      // The kitchen is held, so an offer's limit, a one-use code and a full stamp card cannot be used twice at once.
+      const { codeNote: _, ...discount } = await bestDiscount(c, k, { items, subtotalPence, deliveryFeePence, readyNow: !!collect, code: input.code })
+      const totalPence = subtotalPence + deliveryFeePence - discount.discountPence
       const ways = accepted(c, k).filter(way => way === 'online' || totalPence <= k.payInPersonUpToPence)
       if (!ways.includes(input.payWith)) {
         throw new ActionError(ways.length ? `For this order, ${k.name} takes: ${ways.map(way => paymentNames[way]).join(', ')}.` : `${k.name} can't take this order right now.`)
@@ -424,7 +431,7 @@ action('place_order', 'order', false,
         id: randomUUID(), buyerId: c.user.id, kitchenId: k.id, status: 'awaiting_payment', payment: 'unpaid',
         payToken: randomBytes(32).toString('base64url'), fulfilment: input.fulfilment, dueAt: due.toISOString(), dueDay: local.day,
         allergyConsentAt: input.allergyNote ? c.now().getTime() : null, deliveryAddress: address, note: input.note ?? null, allergyNote: input.allergyNote ?? null, items: JSON.stringify(items),
-        subtotalPence, deliveryFeePence, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(), payBy: Math.min(c.now().getTime() + 30 * 60_000, collect?.until ?? Infinity),
+        subtotalPence, deliveryFeePence, ...discount, voucherCode: input.code ?? null, totalPence, payWith: input.payWith, pin: String(randomInt(10000)).padStart(4, '0'), createdAt: c.now().getTime(), payBy: Math.min(c.now().getTime() + 30 * 60_000, collect?.until ?? Infinity),
       }
       await insert(c.db, 'orders', order)
       return orderView(c, await buyerOrder(c, order.id), 'buyer')
@@ -605,7 +612,9 @@ action('get_my_kitchen', 'kitchen', true, "Get the seller's own kitchen: status,
     const k = await c.db.get(`${kitchenRows} WHERE k.ownerId = ?`, c.user.id, c.user.id) ?? await myKitchen(c)
     const totals = (await c.db.get("SELECT COUNT(*) orderCount, COALESCE(SUM(totalPence), 0) salesPence FROM orders WHERE kitchenId = ? AND status = 'completed'", k.id))!
     return {
-      ...kitchenView(c, k), status: k.status, address: k.address, postcode: k.postcode,
+      ...kitchenView(c, k), stampCard: await stampCard(c, k), inviteCode: k.status === 'live' ? inviteCode(k.id) : null,
+      sellerOffers: (await runningOffers(c, [k.id])).map(o => ({ id: o.id as string, label: offerLabel(o as any), code: o.code as string | null, lastDay: o.lastDay as string, orderLimit: o.orderLimit as number, ordersLeft: o.ordersLeft as number })),
+      status: k.status, address: k.address, postcode: k.postcode,
       accepts: JSON.parse(k.accepts) as PayWith[], owedPence: k.owedPence, owedLimitPence, freeOrdersLeft: k.freeOrdersLeft,
       testMode: !c.payments, onlinePaymentsReady: !!k.stripeReady, commissionCardSaved: !!k.cardId, commissionOverdue: !!k.overdue,
       invoices: await c.db.all("SELECT month, pence, status, chargeAt FROM invoices WHERE kitchenId = ? AND status != 'replaced' ORDER BY month DESC LIMIT 12", k.id),
@@ -625,8 +634,9 @@ action('save_kitchen', 'kitchen', false,
     deliveryFeePence: z.int().min(0).max(5000).default(0), minimumOrderPence: z.int().min(0).max(100000).default(0),
     accepts: z.array(payWith).min(1).default(['online']).describe('How buyers can pay. Commission on card and cash orders is owed to Nearmade.'),
     payInPersonUpToPence: z.int().min(0).max(100000).default(5000).describe('Larger orders must be paid online, so a no-show costs less'),
+    inviteCode: z.string().trim().toUpperCase().max(20).optional().describe('Only when creating a kitchen: the code of the seller who invited them. That seller gets 10 more orders without commission when this kitchen goes live.'),
   },
-  async ({ photo, ...input }, c) => {
+  async ({ photo, inviteCode: invite, ...input }, c) => {
     if (input.openFrom >= input.openTo) throw new ActionError('openTo must be later than openFrom.')
     if (input.offersDelivery && input.deliveryRadiusKm <= 0) throw new ActionError('Set a delivery radius.')
     const place = await c.findPostcode(input.postcode)
@@ -638,13 +648,15 @@ action('save_kitchen', 'kitchen', false,
       const existing = await c.db.get(`SELECT * FROM kitchens WHERE ownerId = ? ${hold}`, c.user.id)
       const all = { ...row, ...(photoId && { photoId }) }
       const moved = existing && (existing.address !== row.address || existing.postcode !== row.postcode)
-      if (!existing) await insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all })
+      if (existing && invite) throw new ActionError('An invite code only works when you first create your kitchen.')
+      if (!existing) await insert(c.db, 'kitchens', { id: randomUUID(), ownerId: c.user.id, ...all, invitedBy: invite ? await inviterFor(c, invite) : null })
       else await update(c.db, 'kitchens', existing.id, moved
         ? { ...all, foodId: null, foodRating: null, ...(existing.status !== 'suspended' && { status: 'draft', registrationRef: null, checkNotes: '[]' }) }
         // The rating belongs to the listed name, so it is hidden until the new name is checked.
         : existing.name !== row.name && !existing.registeredName ? { ...all, foodRating: null, checkAt: c.now().getTime() } : all)
       if (c.trial && existing?.status !== 'suspended') await c.db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01', checkAt = NULL WHERE ownerId = ?", c.user.id)
       const saved = await myKitchen(c)
+      if (saved.status === 'live') await rewardInviter(c, saved.id)
       return { result: { id: saved.id as string, status: saved.status as string }, replaced: existing?.photoId }
     }))
   })
@@ -814,7 +826,7 @@ const finished = { courierLat: null, courierLng: null, courierAt: null }
 export async function commissionFor(c: Context, k: Row, order: Row) {
   const { promised } = (await c.db.get(`SELECT COUNT(*) promised FROM orders WHERE kitchenId = ? AND commissionPence = 0 AND id != ?
     AND (status IN ('placed', 'accepted', 'cooking', 'ready', 'out_for_delivery') OR (status = 'awaiting_payment' AND payBy > ?))`, k.id, order.id, c.now().getTime()))!
-  return k.freeOrdersLeft > promised ? 0 : Math.round(order.subtotalPence * commissionRate)
+  return k.freeOrdersLeft > promised ? 0 : Math.round(foodPence(order) * commissionRate)
 }
 
 /** Every completed order ends here once. The caller holds the kitchen, then the order. */
@@ -932,6 +944,7 @@ action('review_kitchen', 'admin', false, 'Staff: approve a pending kitchen, send
     await insert(c.db, 'staffAudit', { staffId: c.user.id, kitchenId: k.id, event: input.decision, createdAt: c.now().getTime() })
     const status = { approve: 'live', return: 'draft', suspend: 'suspended' }[input.decision]
     await update(c.db, 'kitchens', k.id, { status, checkNotes: '[]', ...(status === 'live' && { reportHold: 0, acceptedRating: k.foodRating, foodId: k.foodRating && k.foodId, checkAt: c.now().getTime() + 7 * day }) })
+    if (status === 'live') await rewardInviter(c, k.id)
     await notify(c, k.ownerId, { live: 'Your kitchen is live', draft: 'Documents need changes', suspended: 'Kitchen suspended' }[status]!, input.message, { kitchenId: k.id })
     return { status }
   }))

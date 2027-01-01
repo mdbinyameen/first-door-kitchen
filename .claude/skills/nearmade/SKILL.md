@@ -24,6 +24,7 @@ Every feature is one `action(name, scope, readOnly, description, input, run)` on
 | `actions.ts` | Kitchens, dishes, orders, reviews, reports, staff actions, shared helpers |
 | `checks.ts` | Automatic seller checks and document reminders |
 | `billing.ts`, `stripe.ts` | Payments, refunds, commission invoices |
+| `offers.ts`, `discounts.ts` | Seller offers, voucher codes, stamp cards, the price of an order, seller invites |
 | `pantry.ts`, `stock.ts` | Stock, recipes, party estimates |
 | `money.ts` | Bills, costs, monthly profit |
 | `ai.ts` | Listing drafts, recipes and bill reading with Claude |
@@ -37,11 +38,13 @@ Android (`android/app/src/main/java/uk/co/nearmade`) and iPhone (`ios/App`) use 
 
 ## Business rules
 
-- Commission is 10% of the food price. Each kitchen's first 50 completed orders are free.
+- Commission is 10% of the food price after any discount. Each kitchen's first 50 completed orders are free.
 - Sellers have their own Stripe account and pay the card fee. Stripe sends us only the commission.
 - Commission on cash and in-person card orders is invoiced on the 1st and charged 3 days later. At £50 owed, buyers can only pay online.
 - Sellers have 2 hours to answer a same-day order. They have 6 hours for a later day or for 20 or more portions. `answerTime` handles nights and short notice. Unanswered orders are cancelled and refunded.
 - "Busy" pauses advance orders until UK midnight or the chosen return day.
+- Sellers pay for their own offers, codes and stamp rewards. Each order gets one discount, the one that saves the buyer most. Ready-now food gets none. `bestDiscount` decides, and the apps ask `price_order`, so never work out a discount in an app.
+- A seller who invites another gets 10 more commission-free orders when the new kitchen first goes live.
 - Surprise bags are for collection today, and show every allergen they could contain.
 - A home address stays private until the seller accepts the order. A PIN finishes the order.
 - An assistant can prepare an order. Only a person can pay, on the payment page.

@@ -1,6 +1,7 @@
 import * as z from 'zod/v4'
 import { accepted, action, ActionError, atomically, day, hold, id, insert, londonTime, myKitchen, notify, notifyStaff, photo, ratingLabel, text, update, type Context } from './actions.ts'
 import type { Row } from './db.ts'
+import { rewardInviter } from './discounts.ts'
 import { cleanJpeg } from './photo.ts'
 
 // Test servers can exercise the automatic path. Real sellers always need staff approval.
@@ -120,7 +121,10 @@ export async function checkKitchen(c: Context, kitchenId: string) {
       !accepted(c, k).length && 'No payment method is ready.',
     ].filter(note => !!note)
     await update(c.db, 'kitchens', k.id, { ...change, checkNotes: JSON.stringify(notes), ...(notes.length ? { checkAt: now + day } : { status: 'live', checkAt: now + 7 * day }) })
-    if (!notes.length) await notify(c, k.ownerId, 'Your kitchen is live', `Hygiene: ${ratingLabel(rating!)}. Buyers can see this.`, { kitchenId: k.id })
+    if (!notes.length) {
+      await rewardInviter(c, k.id)
+      await notify(c, k.ownerId, 'Your kitchen is live', `Hygiene: ${ratingLabel(rating!)}. Buyers can see this.`, { kitchenId: k.id })
+    }
     // Staff already received an alert on submission. They can read updated findings in their queue.
     else if (!manualReview(c) && JSON.stringify(notes) !== k.checkNotes) await notifyStaff(c, k, notes as string[])
   })

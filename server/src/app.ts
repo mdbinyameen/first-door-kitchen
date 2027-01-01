@@ -12,6 +12,7 @@ import { accountAction, accessLife, challengeFor, checkPassword, confirmEmail, c
 import { paymentEvent, startPayment } from './billing.ts'
 import { findFoodBusinesses as searchHygieneList } from './checks.ts'
 import './money.ts'
+import './offers.ts'
 import './pantry.ts'
 import type { Payments } from './stripe.ts'
 import { writeDraft as askClaude, writeRecipe as askForRecipe, readBill as askAboutBill } from './ai.ts'
@@ -260,7 +261,7 @@ export function createApp({ db, baseUrl, now = () => new Date(), findPostcode = 
       return send(res, problem ? 409 : 200, page(placed ? online ? 'Payment received' : 'Order placed' : online ? `Pay ${order.kitchenName}` : 'Confirm your order', `
         ${problem && `<p class="warn" role="alert">${escape(problem)}</p>`}${trial ? '<p class="warn"><strong>This is a trial.</strong> The order is pretend. No food will be made, and you should not pay anyone.</p>' : ''}<p>${order.fulfilment === 'pickup' ? 'Pickup' : 'Delivery'}, ${when}</p><ul>${items}</ul>
         ${order.allergyNote ? `<p>Your allergy note: ${escape(order.allergyNote)}</p>` : ''}
-        <p class="warn">Cooked in a home kitchen. Cross-contamination is possible.</p><p><strong>Total ${total}</strong></p>
+        <p class="warn">Cooked in a home kitchen. Cross-contamination is possible.</p>${order.discountPence ? `<p>${escape(order.discountLabel!)}: −£${(order.discountPence / 100).toFixed(2)}</p>` : ''}<p><strong>Total ${total}</strong></p>
         ${online || trial ? '' : `<p>Pay ${escape(order.kitchenName)} ${total} ${order.payWith === 'cash' ? 'in cash' : 'by card'} when you get your food.</p>`}
         ${placed ? '<p>The kitchen has your order. You can return to the app.</p>'
           : order.status === 'awaiting_payment' ? `<form method="post"><button>${paysNow ? `Pay ${total}` : trial ? 'Place pretend order' : online ? 'Pay (test mode, no money taken)' : 'Place order'}</button></form>` : '<p>This order is closed.</p>'}`))

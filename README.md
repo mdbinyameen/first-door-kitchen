@@ -16,7 +16,7 @@ Marketplace features use one `action(...)` in `server/src`. The API, MCP tools, 
 ## What it does
 
 - **Buyers:** search nearby by food, diet and allergen, order ahead or collect food that is ready now, pay online, by card or in cash, follow a delivery, save favourites, order again, review and report.
-- **Sellers:** menu with photos and allergens, orders with an answer deadline, a Busy button, surprise bags, messages to followers, stock, recipes, party estimates, bills and monthly profit.
+- **Sellers:** menu with photos and allergens, orders with an answer deadline, a Busy button, surprise bags, offers, voucher codes, a stamp card, messages to followers, stock, recipes, party estimates, bills and monthly profit.
 - **Staff:** review every new kitchen and renewal, handle reports and issue food recall notices.
 
 ## Run it

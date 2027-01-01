@@ -65,7 +65,9 @@ nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var accepts: [String], payInPersonUpToPence: Int
     var documentsProvided: Bool, rating: Double?, reviewCount: Int, following: Bool, paused: Bool? = nil, hygieneRating: String? = nil
     var dishes: [Dish], reviews: [Review]?, photoUrl: URL?, smallPhotoUrl: URL?
+    var offers: [Offer]? = nil, stampCard: StampCard? = nil
     // Only sent to the kitchen's owner.
+    var sellerOffers: [SellerOffer]? = nil, inviteCode: String? = nil
     var status: String?, address: String?, postcode: String?, orderCount: Int?, salesPence: Int?, followerCount: Int?, freeOrdersLeft: Int?, owedPence: Int?, owedLimitPence: Int?
     var pausedUntilDay: String? = nil
     var documentsExpire: String? = nil, registeredName: String? = nil, waitingFor: [String]? = nil, documents: [String]? = nil
@@ -88,6 +90,7 @@ nonisolated struct Order: Codable, Identifiable, Hashable, Sendable {
     var items: [Item], subtotalPence: Int, deliveryFeePence: Int, totalPence: Int
     var note: String?, allergyNote: String?, reason: String?, paymentUrl: String?, pickup: Pickup?, courier: Courier?
     var buyerName: String?, deliveryAddress: String?, reviewed: Bool, kitchenPhotoUrl: URL?, answerBy: String?, collectFrom: String?
+    var discountPence: Int? = nil, discountLabel: String? = nil
 
     var due: Date { Self.date(dueAt) ?? .distantPast }
     /// Such as "Fri 14:30". Nil once the kitchen has answered.
