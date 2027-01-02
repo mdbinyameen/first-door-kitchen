@@ -6,7 +6,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { allergenNames, answerTime, cancelUnanswered, commissionFor } from '../src/actions.ts'
+import { allergenNames, categories, answerTime, cancelUnanswered, commissionFor } from '../src/actions.ts'
 import { writeDraft, type Draft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
 import { resetLink } from '../src/auth.ts'
@@ -91,6 +91,40 @@ test('a kitchen is hidden until staff approve its documents', async () => {
   await fails('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, seller, /does not allow/)
   await ok('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, staff)
   assert.equal((await ok('search_kitchens', { postcode: 'E17 9QT' })).kitchens.length, 1)
+  const empty = await ok('search_kitchens', { postcode: 'M1 1AE' })
+  assert.equal(empty.kitchens.length, 0)
+  assert.deepEqual(empty.searchCenter, { lat: 53.48, lng: -2.23 })
+  const phone = await ok('search_kitchens', { lat: 51.58431, lng: -0.02162 })
+  assert.deepEqual(phone.searchCenter, { lat: 51.58, lng: -0.02 })
+  const tomorrow = await ok('search_kitchens', { postcode: 'E17 7JN', readyNow: true, day: '2027-01-08' })
+  assert.deepEqual(tomorrow.searchCenter, phone.searchCenter)
+  assert.deepEqual(tomorrow.kitchens, [])
+})
+
+test('anyone can preview three kitchens per category without creating listings or orders', async () => {
+  const preview = await ok('preview_kitchens', {})
+  assert.match(preview.disclaimer, /Fictional/)
+  assert.equal(new Set(preview.kitchens.map((k: any) => k.id)).size, 15)
+  for (const category of Object.keys(categories)) {
+    const group = preview.kitchens.filter((k: any) => k.dishes.every((d: any) => d.category === category))
+    assert.equal(group.length, 3)
+    for (const k of group) {
+      assert.equal(k.preview, true)
+      assert.equal(k.approximateLocation, undefined)
+      assert.equal(k.documentsProvided, false)
+      assert.equal(k.dishes.length, 2)
+      assert.ok(k.dishes.every((d: any) => !d.active && d.pricePence > 0 && Object.keys(d.allergens).length === 14))
+      assert.equal(k.reviewCount, 2)
+      assert.equal(k.rating, (k.reviews[0].rating + k.reviews[1].rating) / 2)
+      assert.equal(k.offers[0].lastDay, '2027-01-11')
+      assert.ok(k.stampCard.needed > k.stampCard.stamps)
+    }
+  }
+  const sample = preview.kitchens[0]
+  assert.equal((await post('/api/get_kitchen', { kitchenId: sample.id })).status, 404)
+  const attempt = await post('/api/place_order', { kitchenId: sample.id, items: [{ dishId: sample.dishes[0].id, quantity: 1 }],
+    fulfilment: 'pickup', dueAt: friday, payWith: 'cash' }, buyer)
+  assert.equal(attempt.status, 404)
   assert.equal((await ok('search_kitchens', { postcode: 'M1 1AE' })).kitchens.length, 0)
 })
 

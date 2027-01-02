@@ -69,7 +69,7 @@ nonisolated struct Review: Codable, Hashable, Sendable { var rating: Int; var co
 
 nonisolated struct Kitchen: Codable, Identifiable, Hashable, Sendable {
     var id: String, name: String, about: String, cuisine: String, area: String
-    var approximateLocation: Point, distanceKm: Double?
+    var approximateLocation: Point?, distanceKm: Double?
     var openDays: [Int], openFrom: String, openTo: String, noticeHours: Int
     var offersDelivery: Bool, deliveryRadiusKm: Double, deliveryFeePence: Int, minimumOrderPence: Int
     var accepts: [String], payInPersonUpToPence: Int
@@ -152,7 +152,7 @@ nonisolated struct Update: Codable, Identifiable, Hashable, Sendable {
     var orderId: String?, dueAt: String?, amountPence: Int?, payWith: String?, at: Double
 }
 
-nonisolated struct KitchenList: Codable, Sendable { var kitchens: [Kitchen]; var nextOffset: Int? }
+nonisolated struct KitchenList: Codable, Sendable { var kitchens: [Kitchen]; var nextOffset: Int?; var searchCenter: Point? = nil }
 nonisolated struct OrderList: Codable, Sendable { var orders: [Order] }
 nonisolated struct UpdateList: Codable, Sendable { var updates: [Update] }
 nonisolated struct Done: Codable, Sendable { init() {}; init(from decoder: any Decoder) {} }

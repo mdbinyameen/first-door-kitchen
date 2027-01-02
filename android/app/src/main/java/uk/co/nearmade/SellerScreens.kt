@@ -107,6 +107,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Title("Cook at home? Sell to people nearby.")
             Text("You need council food registration (free), a hygiene certificate and insurance. Our staff review what you send before buyers can see your kitchen.", Modifier.padding(vertical = 12.dp))
             Button({ form = "settings" }) { Text("Set up my kitchen") }
+            KitchenPreview(seller = true)
         }
     }
     val context = LocalContext.current
@@ -122,6 +123,7 @@ internal fun price(pence: Int) = BigDecimal(pence).movePointLeft(2).toPlainStrin
             Title(k.name)
             if (k.status == "draft" || k.status == "pending" || k.dishes.none { it.active }) {
                 Heading("Kitchen checklist")
+                KitchenPreview(seller = true)
                 Text("✓ Kitchen details saved")
                 if (k.status != "live") Text(if (k.documentsProvided) "✓ Registration details sent" else "Send your registration and documents")
                 Text(if (k.dishes.any { it.active }) "✓ Dish on the menu" else "Add a dish or show a hidden one")

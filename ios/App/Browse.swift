@@ -6,6 +6,10 @@ struct FoodFilter: Equatable {
     enum Method { case any, delivery, ready }
     var method = Method.any
     private(set) var day: Date?
+    func allowsExamples(query: String, favourites: Bool, avoid: Set<String>, diets: Set<String>) -> Bool {
+        method == .any && day == nil && query.isEmpty && !favourites && avoid.isEmpty && diets.isEmpty
+    }
+
     mutating func select(_ method: Method) {
         self.method = method
         if method == .ready { day = nil }
@@ -21,6 +25,8 @@ struct BrowseView: View {
     @AppStorage("postcode") private var postcode = ""
     @AppStorage("nearMe") private var nearMe = false
     @State private var here: Point?
+    @State private var postcodeCenter: Point?
+    @State private var locationRevision = 0
     @State private var typed = ""
     @State private var query = ""
     @State private var filter = FoodFilter()
@@ -33,14 +39,15 @@ struct BrowseView: View {
     @State private var type: FoodType?
     @State private var diets: Set<String> = []
     @State private var kitchens: [Kitchen]?
+    @State private var completedSearch: Search?
     @State private var nextOffset: Int?
     @State private var onMap = false
     @State private var problem: String?
     @State private var path: [String] = []
 
-    private struct Search: Equatable { var nearMe: Bool, postcode: String, query: String, filter: FoodFilter, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
+    private struct Search: Equatable { var locationRevision: Int, nearMe: Bool, postcode: String, query: String, filter: FoodFilter, favourites: Bool, avoid: Set<String>, type: FoodType?, diets: Set<String> }
 
-    private var search: Search { Search(nearMe: nearMe, postcode: postcode, query: query, filter: filter, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
+    private var search: Search { Search(locationRevision: locationRevision, nearMe: nearMe, postcode: postcode, query: query, filter: filter, favourites: favourites && session.signedIn, avoid: avoid, type: type, diets: diets) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -62,7 +69,7 @@ struct BrowseView: View {
                                 Toggle(name.capitalized, isOn: Binding(get: { avoid.contains(name) }, set: { if $0 { avoid.insert(name) } else { avoid.remove(name) } }))
                             }
                         }
-                        Button("Change area") { typed = ""; kitchens = nil; here = nil; nearMe = false; postcode = "" }
+                        Button("Change area", action: changeArea)
                     }
                 } }
             }
@@ -92,6 +99,7 @@ struct BrowseView: View {
             VStack(alignment: .leading, spacing: 16) {
             Text("Home-cooked food from around the corner").font(.heading(34, .largeTitle)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.")
+            PreviewButton()
             ActionButton(title: "Use my location", problem: $problem) { here = try await Here.find(); nearMe = true }.mainButton()
             Text("Or enter a postcode").foregroundStyle(Color.detail)
             TextField("Your postcode", text: $typed).textFieldStyle(.roundedBorder).textContentType(.postalCode)
@@ -112,6 +120,18 @@ struct BrowseView: View {
     }
     private func dish(_ type: FoodType, _ size: CGFloat) -> some View { Image(type.picture).resizable().scaledToFit().frame(width: size, height: size) }
     private func start() { postcode = typed.trimmingCharacters(in: .whitespaces).uppercased() }
+    private func changeArea() {
+        typed = postcode
+        kitchens = nil; nextOffset = nil; here = nil; postcodeCenter = nil
+        nearMe = false; postcode = ""
+        locationRevision += 1
+    }
+
+    private func locate() {
+        kitchens = nil; nextOffset = nil; here = nil; postcodeCenter = nil
+        nearMe = true
+        locationRevision += 1
+    }
 
     private var choices: some View {
         VStack(spacing: 8) {
@@ -142,6 +162,18 @@ struct BrowseView: View {
 
     private var list: some View {
         List {
+            PreviewButton(type: type ?? .meals).listRowBackground(Color.peach)
+            if kitchens?.isEmpty == true, completedSearch == search {
+                if filter.allowsExamples(query: query, favourites: search.favourites, avoid: avoid, diets: diets) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("No matching kitchens nearby").font(.headline)
+                        Button("Change area", action: changeArea)
+                    }.listRowBackground(Color.peach)
+                    KitchenExamples(type: type ?? .meals, inline: true)
+                } else {
+                    emptyResults.listRowBackground(Color.peach).buttonStyle(.borderless)
+                }
+            }
             ForEach(kitchens ?? []) { kitchen in
                 NavigationLink(value: kitchen.id) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -158,55 +190,126 @@ struct BrowseView: View {
         .listStyle(.plain).onPeach()
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, cuisine or kitchen")
         .refreshable { here = nil; await load() }
-        .overlay { emptyResults }
+        .overlay { if kitchens == nil { ProgressView() } }
     }
 
     @ViewBuilder private var emptyResults: some View {
-        if kitchens == nil { ProgressView() }
-        else if kitchens?.isEmpty == true {
-            ContentUnavailableView {
-                Label(readyNow ? "No food ready for pickup" : search.favourites ? "No favourites match" : "No kitchens match", systemImage: "fork.knife")
-            } description: {
-                Text(search.favourites ? "Tap the heart on a kitchen to save it here." : "Try another day, dish or area.")
-            } actions: {
-                Button(avoid.isEmpty ? "Clear search and filters" : "Reset search, keep allergen filters") {
-                    filter = FoodFilter(); type = nil; diets = []; query = ""; favourites = false
-                }
-                Button("Change area") { typed = postcode; kitchens = nil; here = nil; nearMe = false; postcode = "" }
-            }.background(Color.peach)
-        }
+        ContentUnavailableView {
+            Label(readyNow ? "No food ready for pickup" : search.favourites ? "No favourites match" : "No kitchens match", systemImage: "fork.knife")
+        } description: {
+            Text(search.favourites ? "Tap the heart on a kitchen to save it here." : "Try another day, dish or area.")
+        } actions: {
+            Button(avoid.isEmpty ? "Clear search and filters" : "Reset search, keep allergen filters") {
+                filter = FoodFilter(); type = nil; diets = []; query = ""; favourites = false
+            }
+            Button("Change area", action: changeArea)
+        }.background(Color.peach)
     }
 
     private var map: some View {
-        Map {
-            ForEach(kitchens ?? []) { kitchen in
-                let area = CLLocationCoordinate2D(latitude: kitchen.approximateLocation.lat, longitude: kitchen.approximateLocation.lng)
-                MapCircle(center: area, radius: 600).foregroundStyle(Color.beetroot.opacity(0.15))
-                Annotation(kitchen.name, coordinate: area) {
-                    Button { path.append(kitchen.id) } label: { FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category).frame(width: 44, height: 44).contentShape(.rect) }
-                        .accessibilityLabel(kitchen.name)
+        let center = SearchArea.center(nearMe: nearMe, phone: here, postcode: postcodeCenter)
+        return VStack(spacing: 0) {
+            Group {
+                if let center {
+                    KitchenMap(area: SearchArea(center: center, favourites: search.favourites),
+                               label: nearMe ? "Your approximate location" : "Approximate centre of \(postcode)",
+                               kitchens: kitchens ?? []) { path.append($0) }
+                        .id(SearchArea(center: center, favourites: search.favourites))
+                } else if kitchens == nil {
+                    ProgressView(nearMe ? "Finding your area…" : "Finding \(postcode)…")
+                } else {
+                    ContentUnavailableView("Map centre unavailable", systemImage: "map",
+                        description: Text("Try your location, choose another postcode or use the list."))
                 }
-            }
-        }.overlay { emptyResults }.safeAreaInset(edge: .bottom) { Text("Areas are approximate. You get the address once your order is accepted.").font(.footnote).padding(10).background(.regularMaterial) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 6) {
+                if kitchens?.isEmpty == true { Text("No kitchens match. Try another day, dish or area.").font(.subheadline.bold()) }
+                HStack {
+                    Button(nearMe ? "Refresh location" : "Use my location", systemImage: "location.fill", action: locate)
+                        .disabled(nearMe && here == nil)
+                    Button("Postcode", systemImage: "magnifyingglass", action: changeArea)
+                }.buttonStyle(.bordered).font(.subheadline)
+                Text("Areas are approximate. You get the address once your order is accepted.").font(.footnote).foregroundStyle(Color.detail)
+            }.padding(10)
+        }
     }
 
     private func load(from offset: Int = 0) async {
         let asked = search
         guard placed else { return }
         do {
-            if nearMe && here == nil { here = try await Here.find() }
+            if nearMe && here == nil {
+                let location = try await Here.find()
+                guard !Task.isCancelled, asked == search else { return }
+                here = location
+            }
             var input: [String: Any] = ["offset": offset, "query": query, "deliveryOnly": deliveryOnly, "readyNow": readyNow, "favourites": asked.favourites, "radiusKm": asked.favourites ? 50 : 8, "avoidAllergens": Array(avoid), "diets": Array(diets)]
             if nearMe, let here { input["lat"] = here.lat; input["lng"] = here.lng } else { input["postcode"] = postcode }
             if let day = asked.filter.day { input["day"] = UKDay.key(day) }
             if let type { input["category"] = type.rawValue }
             let found: KitchenList = try await session.call("search_kitchens", input)
-            guard asked == search else { return } // the filters changed while this loaded
+            guard !Task.isCancelled, asked == search else { return }
+            if offset == 0 && !asked.nearMe { postcodeCenter = found.searchCenter }
             let shown = offset == 0 ? [] : kitchens ?? []
-            kitchens = shown + found.kitchens.filter { new in !shown.contains { $0.id == new.id } }
+            kitchens = shown + found.kitchens.filter { new in !new.isPreview && !shown.contains { $0.id == new.id } }
+            completedSearch = asked
             nextOffset = found.nextOffset
         } catch is CancellationError {} catch let error as URLError where error.code == .cancelled {} catch {
+            guard !Task.isCancelled, asked == search else { return }
             problem = error.localizedDescription
-            if kitchens == nil { typed = postcode; nearMe = false; postcode = "" }
+            if kitchens == nil || (nearMe && here == nil) { changeArea() }
+        }
+    }
+}
+
+struct SearchArea: Hashable {
+    let center: Point, favourites: Bool
+
+    static func center(nearMe: Bool, phone: Point?, postcode: Point?) -> Point? {
+        guard let point = nearMe ? phone : postcode,
+              CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: point.lat, longitude: point.lng)) else { return nil }
+        return Here.rounded(point.lat, point.lng)
+    }
+
+    var region: MKCoordinateRegion {
+        let diameter = favourites ? 110_000.0 : 18_000.0
+        return MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: center.lat, longitude: center.lng),
+                                  latitudinalMeters: diameter, longitudinalMeters: diameter)
+    }
+}
+
+private struct KitchenMap: View {
+    let area: SearchArea, label: String, kitchens: [Kitchen]
+    let select: (String) -> Void
+    @State private var camera: MapCameraPosition
+
+    init(area: SearchArea, label: String, kitchens: [Kitchen], select: @escaping (String) -> Void) {
+        self.area = area; self.label = label; self.kitchens = kitchens; self.select = select
+        _camera = State(initialValue: .region(area.region))
+    }
+
+    var body: some View {
+        Map(position: $camera) {
+            ForEach(kitchens) { kitchen in
+                if let position = kitchen.approximateLocation {
+                    let point = Here.rounded(position.lat, position.lng)
+                    let location = CLLocationCoordinate2D(latitude: point.lat, longitude: point.lng)
+                    MapCircle(center: location, radius: 600).foregroundStyle(Color.beetroot.opacity(0.15))
+                    Annotation(kitchen.name, coordinate: location, anchor: .bottom) {
+                        Button { select(kitchen.id) } label: {
+                            FoodPicture(url: kitchen.bannerUrl, type: kitchen.dishes.first?.category).frame(width: 44, height: 44).contentShape(.rect)
+                        }.accessibilityLabel(kitchen.name)
+                    }
+                }
+            }
+            Annotation(label, coordinate: area.region.center, anchor: .top) {
+                Label(label, systemImage: "location.circle.fill").font(.footnote.bold()).padding(8)
+                    .foregroundStyle(.white).background(Color.indigo, in: .capsule).allowsHitTesting(false)
+            }.annotationTitles(.hidden)
+        }
+        .overlay(alignment: .topLeading) {
+            Button("Recenter", systemImage: "scope") { camera = .region(area.region) }
+                .buttonStyle(.borderedProminent).padding(10)
         }
     }
 }

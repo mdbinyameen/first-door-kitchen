@@ -22,6 +22,7 @@ struct SellerView: View {
                 if let kitchen {
                     if kitchen.status != "live" || !kitchen.dishes.contains(where: { $0.active }) {
                         Section("Kitchen setup") {
+                            PreviewButton(seller: true)
                             Label("Kitchen details saved", systemImage: "checkmark.circle.fill")
                             if kitchen.status != "live" {
                                 Label("Documents submitted", systemImage: kitchen.documentsProvided ? "checkmark.circle.fill" : "circle")
@@ -91,6 +92,7 @@ struct SellerView: View {
                     Section {
                         Text("Cook at home? Sell to people nearby.").font(.heading(22, .title2))
                         Text("You need council food registration (free), a hygiene certificate and insurance. Our staff review what you send before buyers can see your kitchen.")
+                        PreviewButton(seller: true)
                         Button("Set up my kitchen") { sheet = .settings }.mainButton()
                     }
                 }

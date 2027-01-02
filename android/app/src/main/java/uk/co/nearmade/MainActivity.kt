@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
             composable<BasketPage> { BasketScreen({ nav.popBackStack() }) { nav.navigate(OrderPage(it)) { popUpTo<BasketPage> { inclusive = true } } } }
             composable<Orders> { SignedIn("See your orders") { OrdersScreen { nav.navigate(OrderPage(it)) } } }
             composable<OrderPage> { entry -> OrderScreen(entry.toRoute<OrderPage>().id) { nav.navigate(BasketPage) } }
-            composable<Selling> { SignedIn("Sell from your kitchen") { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }
+            composable<Selling> { SignedIn("Sell from your kitchen", sellerPreview = true) { SellerScreen { nav.navigate(SellerOrderPage(it)) } } }
             composable<SellerOrderPage> { entry -> SignedIn("See your kitchen order") { SellerOrderScreen(entry.toRoute<SellerOrderPage>().id) } }
             composable<Account> { SignedIn("Your account") { AccountScreen() } }
             composable<Notifications> { SignedIn("Your notifications") { NotificationsScreen { u ->
@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
     Problem(problem) { problem = null; if (!loaded) attempt++ }
 }
 
-@Composable fun SignedIn(title: String, content: @Composable () -> Unit) {
+@Composable fun SignedIn(title: String, sellerPreview: Boolean = false, content: @Composable () -> Unit) {
     val token by Session.token.collectAsStateWithLifecycle()
     if (token != null) return content()
     var isNew by rememberSaveable { mutableStateOf(false) }
@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
     Page {
         item {
             Title(title)
+            if (sellerPreview) KitchenPreview(seller = true)
             if (isNew) Field("Name", name) { name = it }
             Field("Email", email, keyboard = KeyboardType.Email) { email = it }
             Field("Password", password, keyboard = KeyboardType.Password) { password = it }

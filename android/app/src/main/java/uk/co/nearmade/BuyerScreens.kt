@@ -114,9 +114,14 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     Problem(problem) { problem = null }
-    fun near(on: Boolean) { Session.nearMe = on; nearMe = on; here = null }
+    var locationRequest by remember { mutableIntStateOf(0) }
+    fun near(on: Boolean) {
+        Session.nearMe = on; nearMe = on; here = null
+        if (on) locationRequest++
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) near(true) else problem = "Location is off for Nearmade. Enter a postcode, or turn location on in Settings."
+        near(allowed)
+        if (!allowed) problem = "Location is off for Nearmade. Enter a postcode, or turn location on in Settings."
     }
     if (!nearMe && postcode.isEmpty()) return Page(top = 0.dp) {
         item {
@@ -124,6 +129,7 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             Text("Home-cooked food from around the corner", Modifier.padding(top = 24.dp).semantics { heading() }, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
             Text("Order meals, bakes, cakes, chaat and party food from registered home cooks near you.", Modifier.padding(vertical = 12.dp))
             Button({ ask.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = wide) { Icon(painterResource(R.drawable.ic_location_on), null); Text("Use my location", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium) }
+            KitchenPreview()
             Text("Or enter a postcode", Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Field("Your postcode", typed) { typed = it.uppercase() }
             Act("Find kitchens", enabled = typed.isNotBlank(), quiet = true) {
@@ -151,7 +157,8 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     var diets by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // New filters start empty. Coming back to the app keeps the list on screen while it reloads, even offline.
-    val filterKeys = arrayOf(nearMe, postcode, query, mode, onlyFavourites, avoid, type, diets, day)
+    var postcodeCenter by remember(nearMe, postcode) { mutableStateOf<Point?>(null) }
+    val filterKeys = arrayOf(nearMe, locationRequest, postcode, query, mode, onlyFavourites, avoid, type, diets, day)
     var kitchens by remember(*filterKeys) { mutableStateOf<List<Kitchen>?>(null) }
     var nextOffset by remember(*filterKeys) { mutableStateOf<Int?>(null) }
     suspend fun load(offset: Int) {
@@ -159,12 +166,13 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
         val asked = filters()
         val found = Session.call<KitchenList>("search_kitchens", *asked, "offset" to offset)
         if (!asked.contentEquals(filters())) return // the filters changed while this loaded
+        if (!nearMe && offset == 0) postcodeCenter = found.searchCenter
         kitchens = if (offset == 0) found.kitchens else (kitchens.orEmpty() + found.kitchens).distinctBy { it.id }
         nextOffset = found.nextOffset
     }
     Refresh(*filterKeys) {
         if (query.isNotBlank()) delay(300)
-        if (nearMe && here == null) try { here = context.findHere() } catch (e: ApiException) { problem = e.message; near(false); return@Refresh }
+        if (nearMe && here == null) try { here = context.findHere(refresh = locationRequest > 0) } catch (e: ApiException) { problem = e.message; near(false); return@Refresh }
         load(0)
     }
     Column {
@@ -201,15 +209,25 @@ private fun Context.showMap(lat: Double, lng: Double, label: String) {
             allergenNames.forEach { name -> FilterChip(name in avoid, { avoid = if (name in avoid) avoid - name else avoid + name }, { Text("No $name") }) }
         }
     }
-    if (onMap) { Column(Modifier.padding(20.dp, 12.dp)) { choices() }; KitchenMap(kitchens.orEmpty(), Modifier.weight(1f)) { onKitchen(it, day) } }
+    if (onMap) {
+        Column(Modifier.padding(20.dp, 12.dp)) { choices() }
+        KitchenMap(kitchens, mapCenter(nearMe, here, postcodeCenter), nearMe, Modifier.weight(1f),
+            locate = { ask.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+            onKitchen = { onKitchen(it, day) })
+    }
     else Page(top = 12.dp) {
         item { choices() }
         val found = kitchens
+        val examples = showExampleCards(found?.isEmpty() == true, query, mode, day, onlyFavourites, diets, avoid)
+        item("preview") {
+            if (examples) Heading("No kitchens match here yet")
+            KitchenPreview(type, inline = examples)
+        }
         if (found == null) item { KitchenPlaceholder() }
         else if (found.isEmpty() && ready) item { Heading("Nothing is ready right now"); Quiet("Tap the heart on a kitchen to hear when it has food to collect today.") }
         else if (found.isEmpty() && day != null) item { Heading("No matches for $day"); TextButton({ choosingDay = true }) { Text("Try another day") } }
         else if (found.isEmpty() && onlyFavourites) item { Heading("No favourites here yet"); Quiet("Tap the heart on a kitchen to keep it here and get its alerts.") }
-        else if (found.isEmpty()) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or another area.") }
+        else if (found.isEmpty() && !examples) item { Heading("No kitchens match yet"); Quiet("Try another dish, fewer filters or another area.") }
         else items(found.size, { found[it].id }) { index ->
             val k = found[index]
             Column(Modifier.fillMaxWidth().clickable { onKitchen(k.id, day) }.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp)) {

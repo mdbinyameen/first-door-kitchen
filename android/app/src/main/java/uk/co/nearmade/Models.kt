@@ -174,7 +174,7 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
     val id: String, val state: String, val title: String, val label: String, val opens: String? = null,
     val orderId: String? = null, val dueAt: String? = null, val amountPence: Int? = null, val payWith: String? = null, val at: Long,
 )
-@Serializable data class KitchenList(val kitchens: List<Kitchen>, val nextOffset: Int? = null)
+@Serializable data class KitchenList(val kitchens: List<Kitchen>, val nextOffset: Int? = null, val searchCenter: Point? = null)
 @Serializable data class OrderList(val orders: List<Order>)
 @Serializable data class UpdateList(val updates: List<Update>)
 

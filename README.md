@@ -30,6 +30,8 @@ cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 
 Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller), `priya@example.com` (seller). Search near `E17 7JN`.
 
+Anyone can also explore fictional kitchens before signing in or from any search area. The read-only `preview_kitchens` catalogue has three examples per category with sample reviews, offers and loyalty stamps. These examples have no location, owner or checkout. They stay separate from local demo accounts and live results.
+
 ### Pilot features
 
 - Sellers can share a public menu at `/k/<kitchenId>`. Visitors can browse without an account. Ordering is in the app.

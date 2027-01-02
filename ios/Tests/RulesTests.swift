@@ -4,6 +4,41 @@ import Testing
 @testable import Nearmade
 
 struct RulesTests {
+    @Test func automaticExamplesRespectAllSearchFilters() {
+        var filter = FoodFilter()
+        func allows(_ query: String = "", favourites: Bool = false, avoid: Set<String> = [], diets: Set<String> = []) -> Bool {
+            filter.allowsExamples(query: query, favourites: favourites, avoid: avoid, diets: diets)
+        }
+        #expect(allows())
+        #expect(!allows("cake"))
+        #expect(!allows(favourites: true))
+        #expect(!allows(avoid: ["milk"]))
+        #expect(!allows(diets: ["vegan"]))
+        filter.choose(.now)
+        #expect(!allows())
+        filter.choose(nil)
+        filter.select(.delivery)
+        #expect(!allows())
+        filter.select(.ready)
+        #expect(!allows())
+    }
+
+    @Test func examplesAreSeparateFromLiveKitchensAndHaveNoMapPoint() throws {
+        let data = Data(#"""
+        {"kitchens":[{"id":"preview-test","name":"Test","about":"","cuisine":"","area":"Preview","openDays":[1],"openFrom":"10:00","openTo":"18:00","noticeHours":1,"offersDelivery":false,"deliveryRadiusKm":0,"deliveryFeePence":0,"minimumOrderPence":0,"accepts":[],"payInPersonUpToPence":0,"documentsProvided":false,"reviewCount":2,"following":false,
+         "dishes":[{"id":"a","name":"Cake","description":"","pricePence":200,"ingredients":"","allergens":{},"allergenDetail":"","portionsPerDay":0,"active":false,"category":"cakes","diets":[]}]}]}
+        """#.utf8)
+        var catalog = try JSONDecoder().decode(KitchenList.self, from: data)
+        let example = try #require(catalog.kitchens.first)
+        #expect(example.approximateLocation == nil)
+        var live = example
+        live.id = "real"
+        catalog.kitchens = [live, example, example, example, example]
+        #expect(catalog.examples(for: .cakes).count == 3)
+        #expect(catalog.examples(for: .cakes) == [example, example, example])
+        #expect(catalog.examples(for: .meals).isEmpty)
+    }
+
     @Test func readyPickupExcludesDeliveryAndScheduledDates() {
         var filter = FoodFilter()
         filter.select(.delivery)
@@ -179,6 +214,22 @@ struct RulesTests {
         #expect(kitchen.firstSlot(after: monday, preferredDay: nextSaturday) == (try Date("2027-01-16T11:00:00Z", strategy: .iso8601)))
         let fridayNight = try Date("2027-01-08T21:00:00Z", strategy: .iso8601)
         #expect(kitchen.firstSlot(after: fridayNight) == (try Date("2027-01-16T11:00:00Z", strategy: .iso8601)))
+    }
+
+    @Test func mapUsesTheSearchPointEvenWithoutKitchens() throws {
+        let empty = try JSONDecoder().decode(KitchenList.self, from: Data(#"{"kitchens":[],"searchCenter":{"lat":51.58431,"lng":-0.02162}}"#.utf8))
+        let phone = Point(lat: 52.1212, lng: -1.2859)
+        let center = try #require(SearchArea.center(nearMe: false, phone: phone, postcode: empty.searchCenter))
+        #expect(center == Point(lat: 51.58, lng: -0.02))
+        #expect(SearchArea.center(nearMe: true, phone: phone, postcode: empty.searchCenter) == Point(lat: 52.12, lng: -1.29))
+        let region = SearchArea(center: center, favourites: false).region
+        #expect(abs(region.center.latitude - center.lat) < 0.0001)
+        #expect(abs(region.center.longitude - center.lng) < 0.0001)
+        #expect(region.span.latitudeDelta < 1)
+        let legacy = try JSONDecoder().decode(KitchenList.self, from: Data(#"{"kitchens":[]}"#.utf8))
+        #expect(SearchArea.center(nearMe: false, phone: phone, postcode: legacy.searchCenter) == nil)
+        #expect(SearchArea.center(nearMe: true, phone: nil, postcode: empty.searchCenter) == nil)
+        #expect(SearchArea.center(nearMe: false, phone: nil, postcode: Point(lat: 91, lng: 0)) == nil)
     }
 
     @Test func locationIsRoundedBeforeItLeavesThePhone() {

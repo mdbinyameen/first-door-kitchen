@@ -1,3 +1,4 @@
+import { previewKitchens } from './preview.ts'
 import { randomUUID, randomBytes, randomInt } from 'node:crypto'
 import * as z from 'zod/v4'
 import type { Bill, Draft, RecipeDraft } from './ai.ts'
@@ -264,6 +265,9 @@ export async function liveKitchen(c: Context, kitchenId: string, lock?: typeof h
 
 const pageSize = 20
 
+publicAction('preview_kitchens', 'Explore fictional menus, ratings, reviews and offers. These examples never accept orders and have no real location.', {},
+  (_, c) => previewKitchens(londonTime(new Date(c.now().getTime() + 7 * day)).day, allergenNames))
+
 publicAction('search_kitchens',
   'Find home kitchens near a UK postcode or a latitude/longitude, nearest first: meals, bakery, cakes, chaat and party orders, with vegan, vegetarian and halal filters. Returns matching dishes with allergens and prices in pence. Locations are approximate because sellers cook at home.',
   {
@@ -285,10 +289,11 @@ publicAction('search_kitchens',
     if (input.day && (input.day < today || input.day > londonTime(new Date(c.now().getTime() + 90 * day)).day)) {
       throw new ActionError('Choose today or a date within 90 days.')
     }
-    if (input.readyNow && input.day && input.day !== today) return { kitchens: [], nextOffset: null, allergenWarning: 'Ready now is for pickup today.' }
     const from = input.postcode ? await c.findPostcode(input.postcode)
       : input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : undefined
     if (!from) throw new ActionError('Give a postcode, or both lat and lng.')
+    const searchCenter = approximate(from)
+    if (input.readyNow && input.day && input.day !== today) return { searchCenter, kitchens: [], nextOffset: null, allergenWarning: 'Ready now is for pickup today.' }
     const viewer = c.user?.id ?? null
     if (input.favourites && !viewer) throw new ActionError('Sign in to see your favourites.', 401)
     // Every distance comes from the rounded point, never the real address. The box finds candidates quickly and allows for the rounding.
@@ -328,6 +333,7 @@ publicAction('search_kitchens',
       publicOffers(c, ids),
     ])
     return {
+      searchCenter,
       kitchens: ids.flatMap(id => {
         const k = kitchens.find(k => k.id === id)
         return k ? { ...kitchenView(c, k, from), offers: offers(id), dishes: dishes.filter(d => d.kitchenId === id).map(dishView(c)) } : []

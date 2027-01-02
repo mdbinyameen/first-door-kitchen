@@ -101,6 +101,36 @@ class RulesTest {
         assertEquals(listOf("2027-01-09", "2027-01-16"), kitchen.nextDays(java.time.LocalDate.parse("2027-01-09"), 2).map { it.toString() })
     }
 
+    @Test fun previewUsesOnlyTheChosenCategoryAndNeverFillsFilteredResults() {
+        fun visible(empty: Boolean = true, query: String = "", mode: SearchMode = SearchMode.Any, day: String? = null,
+                    favourites: Boolean = false, diets: List<String> = emptyList(), avoid: List<String> = emptyList()) =
+            showExampleCards(empty, query, mode, day, favourites, diets, avoid)
+        assertTrue(visible())
+        assertTrue(!visible(empty = false) && !visible(query = "pie"))
+        assertTrue(!visible(mode = SearchMode.Delivery) && !visible(mode = SearchMode.Ready))
+        assertTrue(!visible(day = "2027-07-17") && !visible(favourites = true))
+        assertTrue(!visible(diets = listOf("halal")) && !visible(avoid = listOf("milk")))
+
+        val dish = Dish("a", "Cake", "", 300, "", emptyMap(), "", 2, true, category = "cakes")
+        val live = Kitchen("real", "", "", "", "", openDays = listOf(6), openFrom = "11:00", openTo = "20:00", noticeHours = 24,
+            offersDelivery = false, deliveryRadiusKm = 0.0, deliveryFeePence = 0, minimumOrderPence = 0, reviewCount = 0, following = false, dishes = listOf(dish))
+        val examples = listOf(live) + (1..4).map { live.copy(id = "preview-$it") }
+        assertEquals(listOf("preview-1", "preview-2", "preview-3"), examples.examplesFor("cakes").map { it.id })
+        assertTrue(examples.examplesFor("bakery").isEmpty())
+    }
+
+    @Test fun mapUsesTheRequestedAreaEvenWithNoResults() {
+        val here = 51.58431 to -0.02162
+        val found = kotlinx.serialization.json.Json.decodeFromString<KitchenList>(
+            """{"kitchens":[],"searchCenter":{"lat":53.484,"lng":-2.237}}""")
+        assertEquals(Point(51.58, -0.02), mapCenter(true, here, found.searchCenter))
+        assertEquals(Point(53.48, -2.24), mapCenter(false, here, found.searchCenter))
+        assertNull(mapCenter(true, null, found.searchCenter))
+        assertNull(mapCenter(false, here, KitchenList(emptyList()).searchCenter))
+        assertNull(mapCenter(true, 0.0 to 0.0, null))
+        assertNull(Point(91.0, 0.0).approximate())
+    }
+
     @Test fun locationIsRoundedBeforeItLeavesThePhone() = assertEquals(51.58 to -0.02, rounded(51.58431, -0.02162))
     @Test fun readyFoodAndDeliveryAreMutuallyExclusive() {
         val ready = SearchMode.Any.toggle(SearchMode.Ready)
