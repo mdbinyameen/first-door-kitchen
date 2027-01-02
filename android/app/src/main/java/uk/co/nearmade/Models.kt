@@ -73,6 +73,7 @@ internal fun List<Listing>.matching(typed: String): List<Listing> {
     val photoUrl: String? = null, val smallPhotoUrl: String? = null, val category: String = "meals", val diets: List<String> = emptyList(), val bag: Bag? = null,
     val soldOutToday: Boolean = false, val availableFromDay: String? = null,
 ) {
+    val thumbnail: String? get() = smallPhotoUrl ?: photoUrl
     val most: Int get() = bag?.left ?: portionsPerDay
     val dietText: String get() = diets.filterNot { it == "vegetarian" && "vegan" in diets }.joinToString().capital()
 }
@@ -101,7 +102,7 @@ internal fun List<Listing>.matching(typed: String): List<Listing> {
     val orderCount: Int = 0, val salesPence: Int = 0, val followerCount: Int = 0, val photoUrl: String? = null, val smallPhotoUrl: String? = null,
 ) {
     /** A kitchen without its own picture shows its food instead. */
-    val bannerUrl: String? get() = photoUrl ?: dishes.firstNotNullOfOrNull { it.photoUrl }
+    val bannerUrl: String? get() = smallPhotoUrl ?: dishes.firstNotNullOfOrNull { it.smallPhotoUrl } ?: photoUrl ?: dishes.firstNotNullOfOrNull { it.photoUrl }
     val renewDocuments: Boolean get() = documentsExpire?.let { it <= LocalDate.now(ukTime).plusDays(30).toString() } ?: false
     val days: String get() = weekDays.filter { it.first in openDays }.joinToString { it.second.take(3) }
     val practical: String get() = listOfNotNull(
@@ -173,7 +174,7 @@ val weekDays = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thu
     val id: String, val state: String, val title: String, val label: String, val opens: String? = null,
     val orderId: String? = null, val dueAt: String? = null, val amountPence: Int? = null, val payWith: String? = null, val at: Long,
 )
-@Serializable data class KitchenList(val kitchens: List<Kitchen>, val nextOffset: Int? = null)
+@Serializable data class KitchenList(val kitchens: List<Kitchen>, val nextOffset: Int? = null, val searchCenter: Point? = null)
 @Serializable data class OrderList(val orders: List<Order>)
 @Serializable data class UpdateList(val updates: List<Update>)
 

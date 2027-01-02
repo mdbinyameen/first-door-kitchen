@@ -8,7 +8,7 @@ import SwiftUI
             TabView(selection: $session.tab) {
                 Tab("Nearby", systemImage: "fork.knife", value: "nearby") { BrowseView() }
                 Tab("Orders", systemImage: "bag", value: "orders") { SignedIn("See your orders") { OrdersView() } }
-                Tab("My kitchen", systemImage: "frying.pan", value: "kitchen") { SignedIn("Sell from your kitchen") { SellerView() } }
+                Tab("My kitchen", systemImage: "frying.pan", value: "kitchen") { SignedIn("Sell from your kitchen", seller: true) { SellerView() } }
             }
             .tint(.beetroot)
             .sheet(isPresented: $session.openInbox) { SignedIn("Your notifications") { NotificationsView() } }
@@ -26,13 +26,17 @@ struct SignedIn<Content: View>: View {
     @Environment(Session.self) private var session
     let title: String
     let content: () -> Content
-    init(_ title: String, @ViewBuilder content: @escaping () -> Content) { self.title = title; self.content = content }
+    let seller: Bool
+    init(_ title: String, seller: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.seller = seller; self.content = content
+    }
     var body: some View {
-        if session.signedIn { content() } else { NavigationStack { SignInForm().navigationTitle(title) } }
+        if session.signedIn { content() } else { NavigationStack { SignInForm(seller: seller).navigationTitle(title) } }
     }
 }
 
 struct SignInForm: View {
+    var seller = false
     @Environment(Session.self) private var session
     @State private var isNew = false
     @State private var name = ""
@@ -45,6 +49,7 @@ struct SignInForm: View {
 
     var body: some View {
         Form {
+            if seller { Section { PreviewButton(seller: true) } }
             Section {
                 Picker("Account", selection: $isNew) { Text("Sign in").tag(false); Text("Create account").tag(true) }.pickerStyle(.segmented)
                 if isNew { TextField("Name", text: $name).textContentType(.name) }

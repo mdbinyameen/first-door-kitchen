@@ -30,6 +30,8 @@ cd android && ./gradlew installDebug && adb reverse tcp:8420 tcp:8420
 
 Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@example.com` (seller), `grace@example.com` (seller), `priya@example.com` (seller). Search near `E17 7JN`.
 
+Anyone can also explore fictional kitchens before signing in or from any search area. The read-only `preview_kitchens` catalogue has three examples per category with sample reviews, offers and loyalty stamps. These examples have no location, owner or checkout. They stay separate from local demo accounts and live results.
+
 ### Pilot features
 
 - Sellers can share a public menu at `/k/<kitchenId>`. Visitors can browse without an account. Ordering is in the app.
@@ -37,6 +39,10 @@ Demo sign-ins use the password `demo-kitchen`: `buyer@example.com`, `amina@examp
 - Use the seller dashboard for urgent orders, seven-day preparation, past orders, allergen labels, dish duplication and scheduling. Pausing advance orders leaves existing orders and ready-now bags in place. Hide those bags separately before leaving.
 - A buyer adding an optional allergy note must explicitly agree to storage and sharing. Older clients need updating to send `allergyConsent: true` with a note. Do not set this on behalf of a buyer.
 - Account settings include authenticator setup and sign-out everywhere. See [pilot checks and configuration](PILOT.md) before deploying. Privacy, terms and deletion pages are available at `/privacy`, `/terms` and `/delete-account`.
+
+### Basket totals
+
+Use `price_order` with the selected `dueAt` to check the menu, opening hours, remaining portions and best discount. With no time, advance quotes cannot check that day's reservations. A quote reserves nothing. Pass the confirmed total to `place_order` as `expectedTotalPence`. On a 409, request a fresh quote and show it to the buyer before continuing. Only placement checks the exact delivery address and payment method. Deploy the API before these clients because earlier servers reject unknown fields.
 
 ### Seller checks
 
@@ -60,6 +66,8 @@ Buyers use their phone's location or type a postcode, then choose from a list, n
 ## Photos and writing help
 
 - Kitchens and dishes have photos. Each phone improves light, colour and background itself. It never redraws the food. The server removes location and other hidden details.
+- Cards request the 640-pixel preview first. Use a kitchen photo or a matching dish when one is available. Without either, show the category illustration. The public menu loads the first image eagerly and defers later photos. New uploads get a fresh URL and an optimised JPEG preview. Existing preview URLs still work.
+- The photo endpoint shares simultaneous downloads of the same image and permits caching for one day. When checking performance, compare a fresh launch with a repeat visit on the same phone. The first visit still depends on location, search and network latency.
 - "Write the listing for me" sends the photo and the seller's words to Claude (`server/src/ai.ts`) and fills in a draft. The seller confirms the ingredients and answers all 14 allergens. Drafts are limited to 30 a day for each account.
 - The server needs Claude API access for this: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. Set a monthly spend limit in the Claude Console. Without access, sellers are told to fill in the form themselves.
 - Vegan, vegetarian and halal labels are the seller's own claim. The server rejects a label that contradicts an allergen answer, but nobody checks halal certificates yet.

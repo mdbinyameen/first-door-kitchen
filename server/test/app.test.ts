@@ -6,7 +6,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { allergenNames, answerTime, cancelUnanswered, commissionFor } from '../src/actions.ts'
+import { allergenNames, categories, answerTime, cancelUnanswered, commissionFor } from '../src/actions.ts'
 import { writeDraft, type Draft } from '../src/ai.ts'
 import { createApp } from '../src/app.ts'
 import { resetLink } from '../src/auth.ts'
@@ -91,6 +91,40 @@ test('a kitchen is hidden until staff approve its documents', async () => {
   await fails('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, seller, /does not allow/)
   await ok('review_kitchen', { kitchenId, decision: 'approve', message: 'ok' }, staff)
   assert.equal((await ok('search_kitchens', { postcode: 'E17 9QT' })).kitchens.length, 1)
+  const empty = await ok('search_kitchens', { postcode: 'M1 1AE' })
+  assert.equal(empty.kitchens.length, 0)
+  assert.deepEqual(empty.searchCenter, { lat: 53.48, lng: -2.23 })
+  const phone = await ok('search_kitchens', { lat: 51.58431, lng: -0.02162 })
+  assert.deepEqual(phone.searchCenter, { lat: 51.58, lng: -0.02 })
+  const tomorrow = await ok('search_kitchens', { postcode: 'E17 7JN', readyNow: true, day: '2027-01-08' })
+  assert.deepEqual(tomorrow.searchCenter, phone.searchCenter)
+  assert.deepEqual(tomorrow.kitchens, [])
+})
+
+test('anyone can preview three kitchens per category without creating listings or orders', async () => {
+  const preview = await ok('preview_kitchens', {})
+  assert.match(preview.disclaimer, /Fictional/)
+  assert.equal(new Set(preview.kitchens.map((k: any) => k.id)).size, 15)
+  for (const category of Object.keys(categories)) {
+    const group = preview.kitchens.filter((k: any) => k.dishes.every((d: any) => d.category === category))
+    assert.equal(group.length, 3)
+    for (const k of group) {
+      assert.equal(k.preview, true)
+      assert.equal(k.approximateLocation, undefined)
+      assert.equal(k.documentsProvided, false)
+      assert.equal(k.dishes.length, 2)
+      assert.ok(k.dishes.every((d: any) => !d.active && d.pricePence > 0 && Object.keys(d.allergens).length === 14))
+      assert.equal(k.reviewCount, 2)
+      assert.equal(k.rating, (k.reviews[0].rating + k.reviews[1].rating) / 2)
+      assert.equal(k.offers[0].lastDay, '2027-01-11')
+      assert.ok(k.stampCard.needed > k.stampCard.stamps)
+    }
+  }
+  const sample = preview.kitchens[0]
+  assert.equal((await post('/api/get_kitchen', { kitchenId: sample.id })).status, 404)
+  const attempt = await post('/api/place_order', { kitchenId: sample.id, items: [{ dishId: sample.dishes[0].id, quantity: 1 }],
+    fulfilment: 'pickup', dueAt: friday, payWith: 'cash' }, buyer)
+  assert.equal(attempt.status, 404)
   assert.equal((await ok('search_kitchens', { postcode: 'M1 1AE' })).kitchens.length, 0)
 })
 
@@ -124,10 +158,27 @@ test('sold out today hides a dish from browsing and checkout, then restores it',
   try {
     await ok('set_dish_active', { dishId, active: false, todayOnly: true }, seller)
     assert.equal((await ok('get_kitchen', { kitchenId })).dishes.length, 0)
+    await fails('price_order', order(), buyer, /no longer/)
     await fails('place_order', order(), buyer, /no longer/)
     clock = new Date('2027-01-05T00:00:00Z')
     assert.equal((await ok('get_kitchen', { kitchenId })).dishes.length, 1)
   } finally { clock = saved; await ok('set_dish_active', { dishId, active: true }, seller) }
+})
+
+test('quotes check the requested slot, and a changed price cannot reserve stock without confirmation', async () => {
+  await fails('price_order', order({ dueAt: '2027-01-05T09:00:00Z' }), buyer, /notice/)
+  await fails('price_order', order({ dueAt: '2027-01-06T18:00:00Z' }), buyer, /not open/)
+  const all = order({ items: [{ dishId, quantity: 5 }] })
+  const quote = await ok('price_order', all, buyer)
+  const wrong = { ...all, expectedTotalPence: quote.totalPence - 10 }
+  assert.equal((await post('/api/place_order', wrong, buyer)).status, 409)
+  assert.equal((await ok('price_order', all, buyer)).totalPence, quote.totalPence)
+  const confirmed = { ...all, expectedTotalPence: quote.totalPence }
+  const held = await ok('place_order', confirmed, buyer)
+  assert.equal((await ok('place_order', confirmed, buyer)).id, held.id)
+  assert.equal((await post('/api/place_order', wrong, buyer)).status, 409)
+  await fails('price_order', all, buyer, /Only 0/)
+  await ok('cancel_order', { orderId: held.id }, buyer)
 })
 
 test('seller can open any of 201 historical orders and cleanup preserves totals', async () => {
@@ -374,6 +425,13 @@ test('photos are cleaned, replaced and removed with the account', async () => {
   const saved = await ok('save_dish', { ...dish, photo }, owner)
   const served = await fetch(saved.photoUrl)
   assert.equal(served.headers.get('content-type'), 'image/jpeg')
+  assert.equal(served.headers.get('cache-control'), 'public, max-age=86400, immutable')
+  await db.run("UPDATE kitchens SET status = 'live', documentsExpire = '2099-01-01' WHERE id = ?", mine.id)
+  const html = await (await fetch(base + '/k/' + mine.id)).text()
+  assert.match(html, /fetchpriority="high"[^>]*-small"/)
+  assert.ok(html.includes('loading="lazy"') && html.includes(saved.smallPhotoUrl))
+  assert.ok(!html.includes('src="' + saved.photoUrl + '"'))
+  await db.run("UPDATE kitchens SET status = 'draft' WHERE id = ?", mine.id)
   const bytes = Buffer.from(await served.arrayBuffer())
   assert.ok(!bytes.includes('SECRET') && bytes.subarray(-2).equals(Buffer.from([0xff, 0xd9])))
   const small = await sharp(Buffer.from(await (await fetch(saved.smallPhotoUrl)).arrayBuffer())).metadata()
@@ -464,6 +522,7 @@ test('an unanswered order is cancelled and refunded once, and an answered one is
 test('a busy kitchen takes no new orders until midnight', async () => {
   await ok('pause_orders', { paused: true }, seller)
   assert.equal((await ok('get_kitchen', { kitchenId })).paused, true)
+  await fails('price_order', order(), buyer, /busy/)
   await fails('place_order', order(), buyer, /busy/)
   const before = clock
   try { clock = new Date('2027-01-05T00:00:01Z'); assert.equal((await ok('get_kitchen', { kitchenId })).paused, false) } finally { clock = before }
@@ -490,6 +549,9 @@ test('a surprise bag shows every possible allergen, sells out, and is collected 
     await fails('place_order', wants({ items: [{ dishId: bag.id, quantity: 1 }, { dishId, quantity: 1 }] }), buyer, /on its own/)
     await fails('place_order', wants({ allergyNote: 'nuts' }), buyer, /already made/)
     await fails('place_order', wants({ items: [{ dishId: bag.id, quantity: 3 }] }), buyer, /Only 2/)
+    assert.equal((await ok('price_order', wants(), buyer)).totalPence, 400)
+    await fails('price_order', wants({ fulfilment: 'delivery' }), buyer, /pickup only/)
+    await fails('price_order', wants({ items: [{ dishId: bag.id, quantity: 1 }, { dishId, quantity: 1 }] }), buyer, /on its own/)
     const mine = await ok('place_order', wants(), buyer)
     assert.deepEqual([mine.dueAt, mine.collectFrom], ['2027-01-04T14:00:00.000Z', '2027-01-04T12:00:00.000Z'])
     await pay(mine)
@@ -499,7 +561,9 @@ test('a surprise bag shows every possible allergen, sells out, and is collected 
     await complete(mine.id)
     const last = await ok('place_order', wants(), buyer)
     assert.equal((await ready()).length, 0, 'sold out')
+    await fails('price_order', wants(), buyer, /Only 0/)
     clock = new Date('2027-01-04T14:00:00Z')
+    await fails('price_order', wants(), buyer, /no longer/)
     assert.equal((await pay(last)).status, 409, 'too late to collect')
     assert.ok((await ok('get_kitchen', { kitchenId })).dishes.every((d: any) => !d.bag))
     assert.ok((await ok('get_pantry', {}, seller)).recipes.every((r: any) => r.name !== 'Surprise bag'))
@@ -622,6 +686,14 @@ test('one discount per order: the best of offers, a voucher and a full stamp car
   await fails('create_offer', { kind: 'bogof', lastDay: '2026-12-31', orderLimit: 1 }, shop, /last day/)
 
   // The limit counts unpaid orders, and a cancelled one gives its place back. A retry keeps its own.
+  const shortOffer = await offer({ code: 'SHORT' })
+  const quoted = await ok('price_order', want(1, { code: 'SHORT' }), ann)
+  await ok('end_offer', { offerId: shortOffer.id }, shop)
+  const expired = await post('/api/place_order', {
+    ...want(1, { code: 'SHORT' }), dueAt: '2027-02-05T18:00:00Z', expectedTotalPence: quoted.totalPence,
+  }, ann)
+  assert.equal(expired.status, 409)
+  assert.match(expired.body.error, /code/)
   const twenty = await offer({ orderLimit: 1 })
   const first = await buy(ann)
   assert.deepEqual([first.discountPence, first.discountLabel, first.totalPence], [160, '20% off', 640])
@@ -651,6 +723,8 @@ test('one discount per order: the best of offers, a voucher and a full stamp car
   assert.doesNotMatch(JSON.stringify(await seen(ann)), /EID30/)
   assert.ok((await ok('get_my_kitchen', {}, shop)).sellerOffers.some((o: any) => o.code === 'EID30' && o.ordersLeft === 10))
   await fails('place_order', { ...want(1, { code: 'NOPE' }), dueAt: '2027-02-05T18:00:00Z' }, ann, /does not work here/)
+  const split = await ok('price_order', want(1, { items: [{ dishId, quantity: 1 }, { dishId, quantity: 1 }] }), ann)
+  assert.equal(split.discountPence, 800)
   const two = await ok('price_order', want(2, { code: 'EID30' }), ann)
   assert.deepEqual([two.discountPence, two.discountLabel], [800, 'Buy one, get one free'])
   assert.match(two.codeNote, /Another offer/)
