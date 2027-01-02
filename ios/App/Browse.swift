@@ -398,7 +398,7 @@ private struct KitchenHighlights: View {
     let kitchen: Kitchen
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Flow {
+            VStack(alignment: .leading, spacing: 5) {
                 if let rating = kitchen.rating {
                     Label("\(rating.formatted(.number.precision(.fractionLength(1)))) · \(kitchen.reviewCount) \(kitchen.reviewCount == 1 ? "review" : "reviews")", systemImage: "star.fill")
                 } else {
@@ -408,7 +408,7 @@ private struct KitchenHighlights: View {
                     Label("FSA hygiene \(hygiene)", systemImage: "fork.knife")
                         .accessibilityLabel("Food hygiene rating from the Food Standards Agency: \(hygiene)")
                 }
-            }.font(.subheadline.bold()).foregroundStyle(Color.beetroot)
+            }.labelStyle(.titleAndIcon).font(.subheadline.bold()).foregroundStyle(Color.beetroot).fixedSize(horizontal: false, vertical: true)
             if let dish = kitchen.dishes.first(where: { ($0.bag?.left ?? 0) > 0 }), let bag = dish.bag {
                 Label("Ready today · \(dish.name) · \(pounds(dish.pricePence))\nCollect \(bag.times) · \(bag.left) left", systemImage: "bag.fill")
                     .font(.subheadline.bold()).foregroundStyle(Color.onTurmeric)
@@ -423,16 +423,23 @@ struct KitchenFacts: View {
     let kitchen: Kitchen, all: Bool
     var body: some View {
         let k = kitchen
-        Flow {
+        VStack(alignment: .leading, spacing: 6) {
+            if !all {
+                Text([k.distanceKm.map { "\($0.formatted()) km" }, k.offersDelivery ? (k.deliveryFeePence == 0 ? "Free delivery" : "Delivery " + pounds(k.deliveryFeePence)) : "Pickup", k.minimumOrderPence > 0 && k.dishes.contains(where: { $0.bag == nil }) ? "Preorder minimum " + pounds(k.minimumOrderPence) : nil].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline.weight(.medium))
+            }
             if k.paused == true { fact("hourglass", k.pausedUntilDay.map { "Back " + $0 } ?? "Busy today") }
             else if k.dishes.contains(where: { $0.bag == nil }), let slot = k.firstSlot() {
                 fact("calendar", "Next opening " + UKDay.label(slot))
             }
-            ForEach(k.offers ?? [], id: \.self) { fact("tag", all ? "\($0.label) \($0.until)" : $0.label, "Offer: \($0.label) \($0.until)") }
-            if let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
-            if !k.offersDelivery || all { fact("bag", "Pickup", "Pickup around \(k.area)") }
-            if k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free delivery" : "Delivery " + pounds(k.deliveryFeePence)) }
-            if k.minimumOrderPence > 0 && k.dishes.contains(where: { $0.bag == nil }) { fact("basket", "Preorder minimum " + pounds(k.minimumOrderPence)) }
+            ForEach(k.offers ?? [], id: \.self) { offer in
+                fact("tag", all ? "\(offer.label) \(offer.until)" : offer.label, "Offer: \(offer.label) \(offer.until)")
+                    .foregroundStyle(Color.beetroot).padding(7).background(Color.deepPeach, in: .rect(cornerRadius: 10))
+            }
+            if all, let km = k.distanceKm { fact("mappin", "\(km.formatted()) km", "\(km.formatted()) km away") }
+            if all { fact("bag", "Pickup", "Pickup around \(k.area)") }
+            if all && k.offersDelivery { fact("bicycle", k.deliveryFeePence == 0 ? "Free delivery" : "Delivery " + pounds(k.deliveryFeePence)) }
+            if all && k.minimumOrderPence > 0 && k.dishes.contains(where: { $0.bag == nil }) { fact("basket", "Preorder minimum " + pounds(k.minimumOrderPence)) }
             if all {
                 fact("calendar", k.days, "Open \(k.days)")
                 fact("clock", "\(k.openFrom) to \(k.openTo)")
@@ -445,28 +452,6 @@ struct KitchenFacts: View {
     private func fact(_ symbol: String, _ text: String, _ meaning: String? = nil) -> some View {
         HStack(spacing: 5) { Image(systemName: symbol); Text(text) }.font(.subheadline.weight(.medium)).padding(.trailing, 6)
             .accessibilityElement(children: .ignore).accessibilityLabel(meaning ?? text)
-    }
-}
-
-/// Lays views out in rows, starting a new row when one is full.
-struct Flow: Layout {
-    var gap = 8.0
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let places = arrange(proposal.width ?? .infinity, subviews)
-        return CGSize(width: places.map(\.maxX).max() ?? 0, height: places.map(\.maxY).max() ?? 0)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (place, view) in zip(arrange(bounds.width, subviews), subviews) { view.place(at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY), proposal: ProposedViewSize(place.size)) }
-    }
-    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
-        var x = 0.0, y = 0.0, row = 0.0
-        return subviews.map { view in
-            var size = view.sizeThatFits(.unspecified)
-            if size.width > width { size = view.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
-            if x > 0 && x + size.width > width { x = 0; y += row + gap; row = 0 }
-            defer { x += size.width + gap; row = max(row, size.height) }
-            return CGRect(origin: CGPoint(x: x, y: y), size: size)
-        }
     }
 }
 
